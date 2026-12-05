@@ -1176,6 +1176,19 @@
   ],
   "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/rightclickmenu"
 },
+  "WPFTweaksTakeOwnership": {
+    "Content": "Take Ownership Context Menu - Enable",
+    "Description": "Adds \"Take Ownership\" to the right-click menu for files and folders. It makes the Administrators group the owner with full control, for files Windows refuses to change. Undo removes the menu entry; ownership that was already taken is not reverted.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "InvokeScript": [
+      "Set-WinUtilTakeOwnershipMenu"
+    ],
+    "UndoScript": [
+      "Set-WinUtilTakeOwnershipMenu -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/TakeOwnership.md"
+  },
 
   "WPFTweaksDiskCleanup": {
     "Content": "Disk Cleanup - Run",
@@ -1204,6 +1217,16 @@
       "
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/essential-tweaks/deletetempfiles"
+  },
+  "WPFTweaksDeepClean": {
+    "Content": "Deep Clean - Run",
+    "Description": "Empties GPU shader caches, the Windows Update download cache, crash dumps, Prefetch and browser caches (Chrome, Edge, Brave, Firefox). Cookies, history and passwords are kept. Deleted files cannot be restored, but Windows, drivers and browsers rebuild these caches automatically. Close your browsers first for a complete clean.",
+    "category": "Essential Tweaks",
+    "panel": "1",
+    "InvokeScript": [
+      "Invoke-WinUtilDeepClean"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/Essential-Tweaks/DeepClean.md"
   },
   "WPFTweaksIPv46": {
     "Content": "IPv6 - Set IPv4 as Preferred",
@@ -1242,6 +1265,41 @@
       "netsh interface teredo set state default"
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/teredo"
+  },
+  "WPFTweaksNetworkLatency": {
+    "Content": "Network Latency - Optimize",
+    "Description": "Disables Nagle's algorithm on every network interface (TcpAckFrequency and TCPNoDelay) and turns off multimedia network throttling (NetworkThrottlingIndex 0xFFFFFFFF). Can lower latency in online games at the cost of slightly more network overhead. Undo returns both to the Windows defaults.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "registry": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+        "Name": "NetworkThrottlingIndex",
+        "Value": "-1",
+        "Type": "DWord",
+        "OriginalValue": "10"
+      }
+    ],
+    "InvokeScript": [
+      "Set-WinUtilNagleAlgorithm"
+    ],
+    "UndoScript": [
+      "Set-WinUtilNagleAlgorithm -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/NetworkLatency.md"
+  },
+  "WPFTweaksDynamicTick": {
+    "Content": "Dynamic Tick - Disable",
+    "Description": "Keeps the Windows timer tick regular instead of skipping ticks while idle (bcdedit disabledynamictick), which can lower timer latency in games. Uses slightly more power, so it is not recommended for laptops on battery. If BitLocker is on, it is suspended until the next restart so the boot change does not ask for the recovery key. Restart required. Undo restores the Windows default.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "InvokeScript": [
+      "Set-WinUtilDynamicTick"
+    ],
+    "UndoScript": [
+      "Set-WinUtilDynamicTick -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/DynamicTick.md"
   },
   "WPFTweaksDisableSearchIndexing": {
     "Content": "Windows Search Indexing - Disable",
@@ -1992,7 +2050,7 @@
     "category": "z__Advanced Tweaks - CAUTION",
     "panel": "1",
     "Type": "Combobox",
-    "ComboItems": "Default DHCP Fastest Google Cloudflare Cloudflare_Malware Cloudflare_Malware_Adult Open_DNS Quad9 AdGuard_Ads_Trackers AdGuard_Ads_Trackers_Malware_Adult",
+    "ComboItems": "Default DHCP Fastest Google Cloudflare Cloudflare_Malware Cloudflare_Malware_Adult Open_DNS Quad9 AdGuard_Ads_Trackers AdGuard_Ads_Trackers_Malware_Adult CleanBrowsing_Family CleanBrowsing_Adult",
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/changedns"
   },
   "WPFAddUltPerf": {

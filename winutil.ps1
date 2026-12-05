@@ -225,7 +225,7 @@ if (!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 # Variable to sync between runspaces
 $sync = [Hashtable]::Synchronized(@{})
 $sync.version = "26.12.05"
-$sync.IsLocalCompile = "false" -eq "true"
+$sync.IsLocalCompile = "true" -eq "true"
 $sync.configs = @{}
 $sync.Buttons = [System.Collections.Generic.List[PSObject]]::new()
 $sync.preferences = @{}
@@ -6346,6 +6346,104 @@ Function Invoke-WinUtilCurrentSystem {
     }
 }
 
+function Invoke-WinUtilDeepClean {
+    <#
+    .SYNOPSIS
+        Clears caches that Windows, GPU drivers and browsers rebuild on their own
+
+    .DESCRIPTION
+        Removes the contents of GPU shader caches, the Windows Update download cache, crash dumps,
+        Prefetch and browser caches (Chrome, Edge, Brave, Firefox). Browser cookies, history,
+        passwords and settings are not touched; only the cache folders are emptied. Files that are
+        in use are skipped, so a browser that is open keeps the cache it is using.
+        Deleted files cannot be restored, but every location here is recreated when it is needed.
+    #>
+
+    $localAppData = $env:LOCALAPPDATA
+    $windowsRoot = $env:SystemRoot
+
+    function Clear-WinUtilCacheFolder {
+        param([string]$Label, [string]$Path)
+
+        if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Container)) {
+            return
+        }
+
+        # Files that are open are skipped, and the job layer would count each one as a failed step
+        Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Cleared $Label ($Path)"
+    }
+
+    # GPU shader caches
+    $localLow = if ($localAppData) { Join-Path (Split-Path -Path $localAppData -Parent) "LocalLow" }
+    $shaderCaches = [ordered]@{
+        "DirectX shader cache" = Join-Path $localAppData "D3DSCache"
+        "NVIDIA DirectX cache" = Join-Path $localAppData "NVIDIA\DXCache"
+        "NVIDIA OpenGL cache"  = Join-Path $localAppData "NVIDIA\GLCache"
+        "AMD DirectX cache"    = Join-Path $localAppData "AMD\DxCache"
+        "AMD DXC cache"        = Join-Path $localAppData "AMD\DxcCache"
+        "AMD OpenGL cache"     = Join-Path $localAppData "AMD\GLCache"
+        "AMD Vulkan cache"     = Join-Path $localAppData "AMD\VkCache"
+        "Intel shader cache"   = if ($localLow) { Join-Path $localLow "Intel\ShaderCache" }
+    }
+    foreach ($cache in $shaderCaches.GetEnumerator()) {
+        Clear-WinUtilCacheFolder -Label $cache.Key -Path $cache.Value
+    }
+
+    # Windows Update download cache. The services hold files in it while they run, so they are
+    # stopped first and only the ones that were running are started again.
+    $updateServices = @(Get-Service -Name "wuauserv", "bits" -ErrorAction SilentlyContinue)
+    $runningServices = @($updateServices | Where-Object { $_.Status -eq "Running" })
+    foreach ($service in $runningServices) {
+        Stop-Service -Name $service.Name -Force -ErrorAction SilentlyContinue
+    }
+    try {
+        Clear-WinUtilCacheFolder -Label "Windows Update download cache" -Path (Join-Path $windowsRoot "SoftwareDistribution\Download")
+    } finally {
+        foreach ($service in $runningServices) {
+            Start-Service -Name $service.Name -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Crash dumps
+    Clear-WinUtilCacheFolder -Label "System minidumps" -Path (Join-Path $windowsRoot "Minidump")
+    Clear-WinUtilCacheFolder -Label "Application crash dumps" -Path (Join-Path $localAppData "CrashDumps")
+    $memoryDump = Join-Path $windowsRoot "MEMORY.DMP"
+    if (Test-Path -LiteralPath $memoryDump -PathType Leaf) {
+        Remove-Item -LiteralPath $memoryDump -Force -ErrorAction SilentlyContinue
+        Write-Host "Removed full memory dump ($memoryDump)"
+    }
+
+    # Prefetch is rebuilt as programs start, so the first launch of each one is slightly slower
+    Clear-WinUtilCacheFolder -Label "Prefetch" -Path (Join-Path $windowsRoot "Prefetch")
+
+    # Chromium browsers keep one cache per profile: "Default" and "Profile N"
+    $chromiumBrowsers = [ordered]@{
+        "Google Chrome"  = Join-Path $localAppData "Google\Chrome\User Data"
+        "Microsoft Edge" = Join-Path $localAppData "Microsoft\Edge\User Data"
+        "Brave"          = Join-Path $localAppData "BraveSoftware\Brave-Browser\User Data"
+    }
+    foreach ($browser in $chromiumBrowsers.GetEnumerator()) {
+        if (-not (Test-Path -LiteralPath $browser.Value -PathType Container)) { continue }
+
+        $profiles = Get-ChildItem -LiteralPath $browser.Value -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq "Default" -or $_.Name -like "Profile *" }
+        foreach ($browserProfile in $profiles) {
+            foreach ($cacheFolder in @("Cache", "Code Cache", "GPUCache")) {
+                Clear-WinUtilCacheFolder -Label "$($browser.Key) $cacheFolder ($($browserProfile.Name))" -Path (Join-Path $browserProfile.FullName $cacheFolder)
+            }
+        }
+    }
+
+    $firefoxProfiles = Join-Path $localAppData "Mozilla\Firefox\Profiles"
+    if (Test-Path -LiteralPath $firefoxProfiles -PathType Container) {
+        foreach ($browserProfile in (Get-ChildItem -LiteralPath $firefoxProfiles -Directory -Force -ErrorAction SilentlyContinue)) {
+            Clear-WinUtilCacheFolder -Label "Firefox cache ($($browserProfile.Name))" -Path (Join-Path $browserProfile.FullName "cache2")
+        }
+    }
+}
+
 function Invoke-WinUtilExplorerUpdate {
      <#
     .SYNOPSIS
@@ -8645,7 +8743,7 @@ function Invoke-WinutilThemeChange {
             'Set-ThemeResourceProperty' helper function to modify the application's resources.
 
         .PARAMETER currentTheme
-            The name of the theme to be applied. Common values are "Light", "Dark", or "shared".
+            The name of the theme to be applied. Common values are "Light", "Dark", "NeonSunset", or "shared".
         #>
         param (
             [string]$currentTheme
@@ -8762,6 +8860,10 @@ function Invoke-WinutilThemeChange {
         "Light" {
             Set-WinutilTheme -currentTheme $sync.preferences.theme
             $themeButtonIcon = [char]0xE706
+        }
+        "NeonSunset" {
+            Set-WinutilTheme -currentTheme $sync.preferences.theme
+            $themeButtonIcon = [char]0xE790
         }
     }
 
@@ -9790,6 +9892,87 @@ function Set-WinUtilDNS {
     }
 }
 
+function Set-WinUtilDynamicTick {
+    <#
+    .SYNOPSIS
+        Disables or restores the Windows dynamic timer tick
+
+    .DESCRIPTION
+        With dynamic tick the kernel skips timer interrupts while the system is idle to save
+        power. Disabling it keeps the tick regular, which can lower timer latency in games at the
+        cost of some battery life. The change is a boot setting and takes effect after a restart.
+        Undo deletes the setting, which is the Windows default.
+
+        Changing a boot setting while BitLocker protects the system drive can make the next start
+        ask for the recovery key, so protection is suspended until the next restart first.
+    #>
+    param([switch]$Undo)
+
+    try {
+        $bitLockerVolume = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
+        if ([string]$bitLockerVolume.ProtectionStatus -eq "On") {
+            Suspend-BitLocker -MountPoint $env:SystemDrive -RebootCount 1 -ErrorAction Stop | Out-Null
+            Write-Host "Suspended BitLocker on $($env:SystemDrive) until the next restart so the boot setting change does not trigger recovery"
+        }
+    } catch [System.Management.Automation.CommandNotFoundException] {
+        # Editions without the BitLocker module cannot have BitLocker enabled
+        Write-Host "BitLocker is not available on this edition; no suspension needed"
+    }
+
+    if ($Undo) {
+        $output = & bcdedit.exe /deletevalue disabledynamictick 2>&1
+    } else {
+        $output = & bcdedit.exe /set disabledynamictick yes 2>&1
+    }
+
+    if ($LASTEXITCODE -ne 0) {
+        if (-not $Undo) {
+            throw "bcdedit failed with exit code $LASTEXITCODE`: $output"
+        }
+        # Deleting a value that is not set fails, and that is already the requested state
+        Write-Host "bcdedit reported: $output"
+    }
+
+    $state = if ($Undo) { "restored to the Windows default" } else { "disabled" }
+    Write-Host "Dynamic tick $state. Restart Windows for the change to take effect."
+}
+
+function Set-WinUtilNagleAlgorithm {
+    <#
+    .SYNOPSIS
+        Disables or restores Nagle's algorithm on every network interface
+
+    .DESCRIPTION
+        Sets TcpAckFrequency and TCPNoDelay to 1 under each TCP/IP interface key, so small packets
+        are sent and acknowledged at once instead of being batched. Undo removes both values,
+        which is the Windows default.
+
+    .PARAMETER Undo
+        Removes the values and returns to the Windows default
+
+    .PARAMETER InterfacesPath
+        Registry path of the TCP/IP interface keys. Tests pass a scratch path.
+    #>
+    param(
+        [switch]$Undo,
+        [string]$InterfacesPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
+    )
+
+    $interfaces = @(Get-ChildItem -LiteralPath $InterfacesPath -ErrorAction Stop)
+    foreach ($interface in $interfaces) {
+        foreach ($name in @("TcpAckFrequency", "TCPNoDelay")) {
+            if ($Undo) {
+                Remove-ItemProperty -LiteralPath $interface.PSPath -Name $name -ErrorAction SilentlyContinue
+            } else {
+                Set-ItemProperty -LiteralPath $interface.PSPath -Name $name -Value 1 -Type DWord -ErrorAction Stop
+            }
+        }
+    }
+
+    $action = if ($Undo) { "Restored" } else { "Disabled" }
+    Write-Host "$action Nagle's algorithm on $($interfaces.Count) network interface(s)"
+}
+
 function Set-WinUtilRegistry {
     <#
 
@@ -10009,6 +10192,95 @@ Function Set-WinUtilService {
         }
     }
 
+}
+
+function Set-WinUtilTakeOwnershipMenu {
+    <#
+    .SYNOPSIS
+        Adds or removes the "Take Ownership" entry in the File Explorer right-click menu
+
+    .DESCRIPTION
+        The entry is registered as the "runas" verb so Windows elevates it, for files and for
+        folders. Each key WinUtil creates carries a marker value. A "runas" verb that another
+        program registered has no marker, so applying leaves it in place and undo never removes it.
+
+    .PARAMETER Undo
+        Removes the entries WinUtil added
+
+    .PARAMETER ClassesRoot
+        Registry key the verbs are written under. Defaults to HKLM\SOFTWARE\Classes; tests pass a
+        scratch key.
+    #>
+    param(
+        [switch]$Undo,
+        [Microsoft.Win32.RegistryKey]$ClassesRoot
+    )
+
+    $markerName = 'WinUtilTakeOwnership'
+    $administratorsSid = '*S-1-5-32-544'
+    $targets = @(
+        @{
+            Path = '*\shell\runas'
+            Command = "cmd.exe /c takeown /f `"%1`" && icacls `"%1`" /grant ${administratorsSid}:F"
+        }
+        @{
+            Path = 'Directory\shell\runas'
+            Command = "cmd.exe /c takeown /f `"%1`" /r /d y && icacls `"%1`" /grant ${administratorsSid}:F /t /c /q"
+        }
+    )
+
+    $ownsRoot = $false
+    if ($null -eq $ClassesRoot) {
+        $ClassesRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Classes', $true)
+        $ownsRoot = $true
+    }
+
+    try {
+        foreach ($target in $targets) {
+            $existing = $ClassesRoot.OpenSubKey($target.Path)
+            $ownedByWinUtil = $false
+            if ($null -ne $existing) {
+                $ownedByWinUtil = $null -ne $existing.GetValue($markerName)
+                $existing.Dispose()
+            }
+
+            if ($Undo) {
+                if ($ownedByWinUtil) {
+                    $ClassesRoot.DeleteSubKeyTree($target.Path)
+                    Write-Host "Removed Take Ownership from $($target.Path)"
+                }
+                continue
+            }
+
+            if ($null -ne $existing -and -not $ownedByWinUtil) {
+                Write-Warning "$($target.Path) is already registered by another program and was left unchanged."
+                continue
+            }
+
+            $verbKey = $ClassesRoot.CreateSubKey($target.Path)
+            try {
+                $verbKey.SetValue('', 'Take Ownership')
+                $verbKey.SetValue('HasLUAShield', '')
+                $verbKey.SetValue('NoWorkingDirectory', '')
+                $verbKey.SetValue($markerName, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+
+                $commandKey = $verbKey.CreateSubKey('command')
+                try {
+                    $commandKey.SetValue('', $target.Command)
+                    $commandKey.SetValue('IsolatedCommand', $target.Command)
+                } finally {
+                    $commandKey.Dispose()
+                }
+            } finally {
+                $verbKey.Dispose()
+            }
+            Write-Host "Added Take Ownership to $($target.Path)"
+        }
+    } finally {
+        if ($ownsRoot) {
+            $ClassesRoot.Dispose()
+        }
+    }
 }
 
 function Set-WinUtilTaskbaritem {
@@ -11845,6 +12117,10 @@ function Start-WinUtilUserInterface {
     $sync["LightThemeMenuItem"].Add_Click({
         Invoke-WPFPopup -Action "Hide" -Popups @("Theme")
         Invoke-WinutilThemeChange -theme "Light"
+    })
+    $sync["NeonSunsetThemeMenuItem"].Add_Click({
+        Invoke-WPFPopup -Action "Hide" -Popups @("Theme")
+        Invoke-WinutilThemeChange -theme "NeonSunset"
     })
 
     # A popup that closes on outside clicks also closes on the click that would toggle it, which
@@ -15720,6 +15996,20 @@ $sync.configs.dns = @'
     "Primary6": "2a10:50c0::bad1:ff",
     "Secondary6": "2a10:50c0::bad2:ff",
     "DohTemplate": "https://family.adguard-dns.com/dns-query"
+  },
+  "CleanBrowsing_Family": {
+    "Primary": "185.228.168.168",
+    "Secondary": "185.228.169.168",
+    "Primary6": "2a0d:2a00:1::",
+    "Secondary6": "2a0d:2a00:2::",
+    "DohTemplate": "https://doh.cleanbrowsing.org/doh/family-filter/"
+  },
+  "CleanBrowsing_Adult": {
+    "Primary": "185.228.168.10",
+    "Secondary": "185.228.169.11",
+    "Primary6": "2a0d:2a00:1::1",
+    "Secondary6": "2a0d:2a00:2::1",
+    "DohTemplate": "https://doh.cleanbrowsing.org/doh/adult-filter/"
   }
 }
 '@ | ConvertFrom-Json
@@ -16286,6 +16576,53 @@ $sync.configs.themes = @'
     "ToolTipBackgroundColor": "#2B3547",
     "BorderColor": "#3A4660",
     "BorderOpacity": "0.2"
+  },
+  "NeonSunset": {
+    "AppIconShadowColor": "#FF9ED8",
+    "AppIconShadowOpacity": "0.35",
+    "AppInstallUnselectedColor": "#241438",
+    "AppInstallHighlightedColor": "#3A2156",
+    "AppInstallSelectedColor": "#5A2A6E",
+    "ComboBoxForegroundColor": "#FFEAF6",
+    "ComboBoxBackgroundColor": "#2E1A4A",
+    "LabelboxForegroundColor": "#FF9E5E",
+    "MainForegroundColor": "#FFEAF6",
+    "MainBackgroundColor": "#1C1030",
+    "MainGradientTopColor": "#7A1F5C",
+    "MainGradientBottomColor": "#120A24",
+    "SurfaceBackgroundColor": "#26163D",
+    "LabelBackgroundColor": "Transparent",
+    "LinkForegroundColor": "#4FF2E8",
+    "LinkHoverForegroundColor": "#FFEAF6",
+    "ScrollBarBackgroundColor": "#2E1A4A",
+    "ScrollBarHoverColor": "#4A2A6E",
+    "ScrollBarDraggingColor": "#FF4FA3",
+    "ProgressBarForegroundColor": "#2EF2C8",
+    "ProgressBarErrorColor": "#FF5370",
+    "ProgressBarWarningColor": "#FFC14D",
+    "ProgressBarBackgroundColor": "Transparent",
+    "ButtonInstallBackgroundColor": "#3A1B4F",
+    "ButtonTweaksBackgroundColor": "#4A1D57",
+    "ButtonConfigBackgroundColor": "#5B1F5E",
+    "ButtonUpdatesBackgroundColor": "#6C2263",
+    "ButtonWin11ISOBackgroundColor": "#7D2566",
+    "ButtonAppxBackgroundColor": "#8E2968",
+    "ButtonInstallForegroundColor": "#FFEAF6",
+    "ButtonTweaksForegroundColor": "#FFEAF6",
+    "ButtonConfigForegroundColor": "#FFEAF6",
+    "ButtonUpdatesForegroundColor": "#FFEAF6",
+    "ButtonWin11ISOForegroundColor": "#FFEAF6",
+    "ButtonAppxForegroundColor": "#FFEAF6",
+    "ButtonBackgroundColor": "#2E1A4A",
+    "ButtonBackgroundPressedColor": "#FF4FA3",
+    "ButtonBackgroundMouseoverColor": "#4A2A6E",
+    "ButtonBackgroundSelectedColor": "#B0307A",
+    "ButtonForegroundColor": "#FFEAF6",
+    "ToggleButtonOnColor": "#FF4FA3",
+    "ToggleButtonOffColor": "#5E4A78",
+    "ToolTipBackgroundColor": "#2E1A4A",
+    "BorderColor": "#FF6EC7",
+    "BorderOpacity": "0.35"
   }
 }
 '@ | ConvertFrom-Json
@@ -17251,6 +17588,19 @@ $sync.configs.tweaks = @'
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/rightclickmenu"
   },
+  "WPFTweaksTakeOwnership": {
+    "Content": "Take Ownership Context Menu - Enable",
+    "Description": "Adds \"Take Ownership\" to the right-click menu for files and folders. It makes the Administrators group the owner with full control, for files Windows refuses to change. Undo removes the menu entry; ownership that was already taken is not reverted.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "InvokeScript": [
+      "Set-WinUtilTakeOwnershipMenu"
+    ],
+    "UndoScript": [
+      "Set-WinUtilTakeOwnershipMenu -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/TakeOwnership.md"
+  },
   "WPFTweaksDiskCleanup": {
     "Content": "Disk Cleanup - Run",
     "Description": "Runs Disk Cleanup on Drive C: and removes old Windows Updates.",
@@ -17270,6 +17620,16 @@ $sync.configs.tweaks = @'
       "\r\n      # A temp folder always holds files something has open, including this run's own, and\r\n      # the job layer counts a logged error as a failed step\r\n      Remove-Item -Path \"$Env:Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue\r\n      Remove-Item -Path \"$Env:SystemRoot\\Temp\\*\" -Recurse -Force -ErrorAction SilentlyContinue\r\n      "
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/essential-tweaks/deletetempfiles"
+  },
+  "WPFTweaksDeepClean": {
+    "Content": "Deep Clean - Run",
+    "Description": "Empties GPU shader caches, the Windows Update download cache, crash dumps, Prefetch and browser caches (Chrome, Edge, Brave, Firefox). Cookies, history and passwords are kept. Deleted files cannot be restored, but Windows, drivers and browsers rebuild these caches automatically. Close your browsers first for a complete clean.",
+    "category": "Essential Tweaks",
+    "panel": "1",
+    "InvokeScript": [
+      "Invoke-WinUtilDeepClean"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/Essential-Tweaks/DeepClean.md"
   },
   "WPFTweaksIPv46": {
     "Content": "IPv6 - Set IPv4 as Preferred",
@@ -17308,6 +17668,41 @@ $sync.configs.tweaks = @'
       "netsh interface teredo set state default"
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/teredo"
+  },
+  "WPFTweaksNetworkLatency": {
+    "Content": "Network Latency - Optimize",
+    "Description": "Disables Nagle's algorithm on every network interface (TcpAckFrequency and TCPNoDelay) and turns off multimedia network throttling (NetworkThrottlingIndex 0xFFFFFFFF). Can lower latency in online games at the cost of slightly more network overhead. Undo returns both to the Windows defaults.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "registry": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+        "Name": "NetworkThrottlingIndex",
+        "Value": "-1",
+        "Type": "DWord",
+        "OriginalValue": "10"
+      }
+    ],
+    "InvokeScript": [
+      "Set-WinUtilNagleAlgorithm"
+    ],
+    "UndoScript": [
+      "Set-WinUtilNagleAlgorithm -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/NetworkLatency.md"
+  },
+  "WPFTweaksDynamicTick": {
+    "Content": "Dynamic Tick - Disable",
+    "Description": "Keeps the Windows timer tick regular instead of skipping ticks while idle (bcdedit disabledynamictick), which can lower timer latency in games. Uses slightly more power, so it is not recommended for laptops on battery. If BitLocker is on, it is suspended until the next restart so the boot change does not ask for the recovery key. Restart required. Undo restores the Windows default.",
+    "category": "z__Advanced Tweaks - CAUTION",
+    "panel": "1",
+    "InvokeScript": [
+      "Set-WinUtilDynamicTick"
+    ],
+    "UndoScript": [
+      "Set-WinUtilDynamicTick -Undo"
+    ],
+    "link": "https://github.com/ZuanCrisp/Windows-Utility/blob/master/docs/content/dev/tweaks/z--Advanced-Tweaks---CAUTION/DynamicTick.md"
   },
   "WPFTweaksDisableSearchIndexing": {
     "Content": "Windows Search Indexing - Disable",
@@ -17980,7 +18375,7 @@ $sync.configs.tweaks = @'
     "category": "z__Advanced Tweaks - CAUTION",
     "panel": "1",
     "Type": "Combobox",
-    "ComboItems": "Default DHCP Fastest Google Cloudflare Cloudflare_Malware Cloudflare_Malware_Adult Open_DNS Quad9 AdGuard_Ads_Trackers AdGuard_Ads_Trackers_Malware_Adult",
+    "ComboItems": "Default DHCP Fastest Google Cloudflare Cloudflare_Malware Cloudflare_Malware_Adult Open_DNS Quad9 AdGuard_Ads_Trackers AdGuard_Ads_Trackers_Malware_Adult CleanBrowsing_Family CleanBrowsing_Adult",
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/changedns"
   },
   "WPFAddUltPerf": {
@@ -19489,6 +19884,11 @@ $inputXML = @'
                             <MenuItem FontSize="{DynamicResource ButtonFontSize}" Header="Light" Name="LightThemeMenuItem" Foreground="{DynamicResource MainForegroundColor}">
                                 <MenuItem.ToolTip>
                                     <ToolTip Content="Use Light Theme"/>
+                                </MenuItem.ToolTip>
+                            </MenuItem>
+                            <MenuItem FontSize="{DynamicResource ButtonFontSize}" Header="Neon Sunset" Name="NeonSunsetThemeMenuItem" Foreground="{DynamicResource MainForegroundColor}">
+                                <MenuItem.ToolTip>
+                                    <ToolTip Content="Use the Neon Sunset Theme (pink and purple gradient)"/>
                                 </MenuItem.ToolTip>
                             </MenuItem>
                         </StackPanel>

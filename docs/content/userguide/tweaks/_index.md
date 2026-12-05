@@ -45,8 +45,14 @@ During AppX installation or removal, the window-level progress bar shows the cur
 ### Essential Tweaks
 Essential Tweaks are the safest starting point for most systems. They focus on lower-risk changes that improve usability, reduce noise, and avoid the more invasive changes found in advanced options.
 
+**Deep Clean - Run** empties GPU shader caches, the Windows Update download cache, crash dumps, Prefetch, and the cache folders of Chrome, Edge, Brave, and Firefox. Cookies, history, and passwords are kept. Deleted cache files cannot be restored, but Windows, drivers, and browsers rebuild them automatically. Close your browsers first for a complete clean.
+
 ### Advanced Tweaks (CAUTION)
 Advanced Tweaks are for users who understand the side effects of deeper Windows changes. Create a restore point first, review each item, and avoid treating the full advanced list as a one-click baseline.
+
+* **Take Ownership Context Menu - Enable**: Adds **Take Ownership** to the right-click menu for files and folders. Undo removes the menu entry; ownership that was already taken stays as it is.
+* **Network Latency - Optimize**: Disables Nagle's algorithm on every network interface and turns off multimedia network throttling. Undo returns both to the Windows defaults.
+* **Dynamic Tick - Disable**: Keeps the Windows timer tick regular, which can lower timer latency in games but uses slightly more power. If BitLocker is on, WinUtil suspends it until the next restart so the boot change does not ask for the recovery key. Requires a restart; undo restores the Windows default.
 
 ### O&O ShutUp10++
 [O&O ShutUp10++](https://www.oo-software.com/en/shutup10) can be launched from WinUtil with one click. It is a free privacy tool for Windows that helps users manage telemetry, update behavior, and app permission settings.
@@ -68,6 +74,8 @@ Use the DNS section to switch both IPv4 and IPv6 DNS providers without editing a
 * [**Quad9**](https://quad9.net/): Focuses on security by blocking known malicious domains.
 * [**AdGuard_Ads_Trackers**](https://adguard-dns.io/en/welcome.html): AdGuard DNS blocks ads, trackers, and other unwanted DNS requests. Visit the website and sign in for a dashboard, statistics, and additional server-side customization.
 * [**AdGuard_Ads_Trackers_Malware_Adult**](https://adguard-dns.io/en/welcome.html): AdGuard DNS blocks ads, trackers, malware, and adult content, and enables Safe Search and Safe Mode where possible.
+* [**CleanBrowsing_Family**](https://cleanbrowsing.org/filters/): Blocks adult content, proxies and VPNs used to bypass filters, and mixed-content sites, and enforces Safe Search.
+* [**CleanBrowsing_Adult**](https://cleanbrowsing.org/filters/): Blocks adult content and malicious domains while leaving other sites open.
 
 Mullvad options are also available, with combinations of ads, trackers, malware, social media, adult content, and gambling filtering. These options require Windows DNS over HTTPS (DoH) support; WinUtil stops the DNS change if secure setup fails. Other providers with a DoH template attempt encrypted DNS on supported systems and can fall back to plain DNS when setup fails. **DHCP** resets both IPv4 and IPv6 DNS and removes the adapter's DoH settings.
 

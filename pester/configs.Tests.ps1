@@ -889,7 +889,7 @@ Describe "UI-rendered config entries" {
         $themes = Get-WinUtilConfigObject -Name "themes"
         $invalidEntries = New-Object System.Collections.Generic.List[string]
 
-        foreach ($themeName in @("shared", "Light", "Dark")) {
+        foreach ($themeName in @("shared", "Light", "Dark", "NeonSunset")) {
             if (-not (Test-WinUtilHasProperty -Object $themes -Name $themeName)) {
                 $invalidEntries.Add("themes.json missing $themeName")
                 continue
@@ -912,6 +912,17 @@ Describe "UI-rendered config entries" {
         foreach ($key in $darkKeys) {
             if ($lightKeys -notcontains $key) {
                 $invalidEntries.Add("Light theme missing $key")
+            }
+        }
+        $neonSunsetKeys = @($themes.NeonSunset.PSObject.Properties.Name)
+        foreach ($key in $darkKeys) {
+            if ($neonSunsetKeys -notcontains $key) {
+                $invalidEntries.Add("NeonSunset theme missing $key")
+            }
+        }
+        foreach ($key in $neonSunsetKeys) {
+            if ($darkKeys -notcontains $key) {
+                $invalidEntries.Add("NeonSunset theme has $key, which Dark does not")
             }
         }
 
