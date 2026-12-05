@@ -34,7 +34,7 @@ The compiled `winutil.ps1` is not source code for editing or review. It is gener
 - `pester/`: Pester tests for config and function checks.
 - `lint/PSScriptAnalyser.ps1`: PowerShell Script Analyzer settings.
 - `docs/`: Hugo documentation site.
-- `winutil.ps1`: ignored generated build artifact.
+- `winutil.ps1`: generated build artifact, committed on `master` for the one-line `irm` install.
 
 ## Compile Specification
 
@@ -105,8 +105,8 @@ Expected validation for source changes:
 - `Import-Module Pester -RequiredVersion 5.8.0 -Force; Invoke-Pester -Path 'pester/*.Tests.ps1' -Output Detailed -CI` runs the Pester suite.
 - GitHub Actions also runs a compile check and PowerShell Script Analyzer with `lint/PSScriptAnalyser.ps1`.
 
-The generated `winutil.ps1` may appear locally after compile. It remains ignored build output and must not be committed.
+The generated `winutil.ps1` may appear locally after compile. Commit it only to publish an update, regenerated with `$env:GITHUB_ACTIONS = "true"; .\Compile.ps1`.
 
 ## Release Artifact
 
-GitHub Actions is responsible for producing the release `winutil.ps1` from repository sources. A release should be considered valid only if the generated script came from the compile process, not from direct manual edits to `winutil.ps1`.
+The published `winutil.ps1` is the copy on `master`, which `irm https://raw.githubusercontent.com/ZuanCrisp/Windows-Utility/master/winutil.ps1 | iex` downloads. Compile it with `GITHUB_ACTIONS=true` so debug logging and UI timing diagnostics stay off. A release should be considered valid only if the generated script came from the compile process, not from direct manual edits to `winutil.ps1`.
