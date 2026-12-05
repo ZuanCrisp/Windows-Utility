@@ -6,6 +6,7 @@ BeforeAll {
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
     . (Join-Path $script:repoRoot "functions\private\Get-WinUtilInstalledAPPX.ps1")
     . (Join-Path $script:repoRoot "functions\private\Install-WinUtilAPPX.ps1")
+    . (Join-Path $script:repoRoot "functions\private\Complete-WinUtilPackageRun.ps1")
     . (Join-Path $script:repoRoot "functions\private\Remove-WinUtilAPPX.ps1")
     . (Join-Path $script:repoRoot "functions\private\Remove-WinUtilProvisionedAPPX.ps1")
     . (Join-Path $script:repoRoot "functions\public\Invoke-WPFAppxInstall.ps1")
@@ -37,6 +38,12 @@ BeforeAll {
     function Write-WinUtilLog {
         param($Message, $Level, $Component)
     }
+    function Start-WinUtilJob {
+        param([string]$Name, [scriptblock]$ScriptBlock, [hashtable]$Parameters, [string]$Description, [switch]$DisableAppList)
+    }
+    function Step-WinUtilJob {
+        param([string]$Status, [int]$Percent, [string]$State, [string]$Overlay)
+    }
     function Show-WinUtilMessage {
         param($Message, $Title, $Button, $Icon)
     }
@@ -44,10 +51,7 @@ BeforeAll {
         param($ArgumentList, $ParameterList, [scriptblock]$ScriptBlock)
     }
     function Invoke-WPFUIThread {
-        param([scriptblock]$ScriptBlock)
-    }
-    function Set-WinUtilTweaksProgressIndicator {
-        param($Visible, $Label, $Percent)
+        param([scriptblock]$ScriptBlock, [hashtable]$Parameters, [switch]$Async)
     }
     function powershell.exe { }
     function Get-AppxPackage {
@@ -147,8 +151,10 @@ Describe "Install-WinUtilAPPX" {
     }
 
     It "uses a local manifest without contacting the Microsoft Store" {
-        Install-WinUtilAPPX -Name "Example.Package" -StoreId "9EXAMPLE1234"
+        $result = Install-WinUtilAPPX -Name "Example.Package" -StoreId "9EXAMPLE1234"
 
+        $result.Outcome | Should -Be "Succeeded"
+        $result.Manager | Should -Be "appx"
         Should -Invoke -CommandName Install-WinUtilWinget -Times 0 -Exactly
         Should -Invoke -CommandName Install-WinUtilProgramWinget -Times 0 -Exactly
         Should -Invoke -CommandName Write-WinUtilLog -Times 1 -Exactly -ParameterFilter {
@@ -168,6 +174,20 @@ Describe "Install-WinUtilAPPX" {
         }
     }
 
+    It "does not return WinGet bootstrap output as a package result" {
+        Mock powershell.exe { $global:LASTEXITCODE = 0 }
+        Mock Install-WinUtilWinget { [pscustomobject]@{ Provider = "NuGet" } }
+        Mock Install-WinUtilProgramWinget {
+            [pscustomobject]@{ Package = "msstore:9EXAMPLE1234"; Outcome = "Skipped" }
+        }
+
+        $result = @(Install-WinUtilAPPX -Name "Example.Package" -StoreId "9EXAMPLE1234")
+
+        $result.Count | Should -Be 1
+        $result[0].Package | Should -Be "msstore:9EXAMPLE1234"
+        $result[0].Outcome | Should -Be "Skipped"
+    }
+
     It "logs local registration failures before using the Microsoft Store" {
         Mock powershell.exe {
             $global:LASTEXITCODE = 1
@@ -184,12 +204,15 @@ Describe "Install-WinUtilAPPX" {
         Should -Invoke -CommandName Install-WinUtilProgramWinget -Times 1 -Exactly
     }
 
-    It "throws after logging an error when neither install method is available" {
+    It "returns a failed result when neither install method is available" {
         Mock powershell.exe { $global:LASTEXITCODE = 0 }
 
-        { Install-WinUtilAPPX -Name "Example.Package" } |
-            Should -Throw "Unable to install Example.Package because no local manifest or Microsoft Store ID is available."
+        $result = @(Install-WinUtilAPPX -Name "Example.Package")
 
+        $result.Count | Should -Be 1
+        $result[0].Outcome | Should -Be "Failed"
+        $result[0].Manager | Should -Be "appx"
+        $result[0].Detail | Should -Be "Unable to install Example.Package because no local manifest or Microsoft Store ID is available."
         Should -Invoke -CommandName Install-WinUtilProgramWinget -Times 0 -Exactly
         Should -Invoke -CommandName Write-WinUtilLog -Times 1 -Exactly -ParameterFilter {
             $Level -eq "ERROR" -and
@@ -220,7 +243,7 @@ Describe "Install-WinUtilAPPX" {
 Describe "Get installed AppX selection" {
     BeforeEach {
         $script:sync = [Hashtable]::Synchronized(@{
-            ProcessRunning = $false
+            ActiveJob = $null
             configs = @{
                 feature = @{}
                 appxHashtable = @{
@@ -232,9 +255,14 @@ Describe "Get installed AppX selection" {
             WPFAppxMissing = [pscustomobject]@{ IsChecked = $false }
         })
 
-        Mock Set-WinUtilTweaksProgressIndicator { }
         Mock Get-WinUtilInstalledAPPX { @("Example.Package") }
         Mock Invoke-WPFAppxInstall { }
+        Mock Step-WinUtilJob { }
+        Mock Invoke-WPFUIThread { $uiParameters = $Parameters; & $ScriptBlock @uiParameters }
+        Mock Start-WinUtilJob {
+            $jobParameters = $Parameters
+            & $ScriptBlock @jobParameters
+        }
     }
 
     AfterEach {
@@ -244,6 +272,9 @@ Describe "Get installed AppX selection" {
     It "selects configured packages returned by the compatibility-safe query" {
         Invoke-WPFButton -Button "WPFGetInstalledAppx"
 
+        Should -Invoke -CommandName Start-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Name -eq "GetInstalledAppx"
+        }
         Should -Invoke -CommandName Get-WinUtilInstalledAPPX -Times 1 -Exactly
         $script:sync.WPFAppxExample.IsChecked | Should -BeTrue
         $script:sync.WPFAppxMissing.IsChecked | Should -BeFalse
@@ -343,14 +374,14 @@ Describe "Remove-WinUtilProvisionedAPPX" {
 
         $source | Should -Match '\$removalOutput = powershell\.exe .* 2>&1'
         $source | Should -Match 'Write-WinUtilLog -Level "ERROR" -Component "AppX" -Message \$errorMessage'
-        $source | Should -Match '(?s)AppX provisioned package removal failed:.*throw \$errorMessage.*AppX provisioned package removal completed\.'
+        $source | Should -Match '(?s)AppX provisioned package removal failed:.*WinUtilErrorReported.*throw \$exception.*AppX provisioned package removal completed\.'
     }
 }
 
 Describe "Invoke-WPFAppxInstall" {
     BeforeEach {
         $script:sync = [Hashtable]::Synchronized(@{
-            ProcessRunning = $false
+            ActiveJob = $null
             Form = [pscustomobject]@{ Dispatcher = [pscustomobject]@{} }
             selectedAppx = [System.Collections.Generic.List[string]]::new()
             configs = @{
@@ -365,19 +396,17 @@ Describe "Invoke-WPFAppxInstall" {
         })
         $script:capturedAppxInstallScriptBlock = $null
         $script:capturedAppxInstallParameterList = $null
-        $script:appxInstallProcessRunningAtLaunch = $null
 
         Mock Show-WinUtilMessage { "OK" }
         Mock Write-Host { }
         Mock Write-WinUtilLog { }
-        Mock Set-WinUtilTweaksProgressIndicator { }
         Mock Invoke-WPFUIThread { }
         Mock Install-WinUtilAPPX { }
-        Mock Invoke-WPFRunspace {
-            $script:appxInstallProcessRunningAtLaunch = $script:sync.ProcessRunning
+        Mock Complete-WinUtilPackageRun { }
+        Mock Step-WinUtilJob { }
+        Mock Start-WinUtilJob {
             $script:capturedAppxInstallScriptBlock = $ScriptBlock
-            $script:capturedAppxInstallParameterList = $ParameterList
-            [pscustomobject]@{ MockHandle = $true }
+            $script:capturedAppxInstallParameters = $Parameters
         }
     }
 
@@ -385,7 +414,6 @@ Describe "Invoke-WPFAppxInstall" {
         Remove-Variable -Name sync -Scope Script -ErrorAction SilentlyContinue
         Remove-Variable -Name capturedAppxInstallScriptBlock -Scope Script -ErrorAction SilentlyContinue
         Remove-Variable -Name capturedAppxInstallParameterList -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name appxInstallProcessRunningAtLaunch -Scope Script -ErrorAction SilentlyContinue
     }
 
     It "prompts and exits when no AppX packages are selected for install" {
@@ -397,158 +425,127 @@ Describe "Invoke-WPFAppxInstall" {
                 $Button -eq "OK" -and
                 $Icon -eq "Error"
         }
-        Should -Invoke -CommandName Invoke-WPFRunspace -Times 0 -Exactly
+        Should -Invoke -CommandName Start-WinUtilJob -Times 0 -Exactly
     }
 
-    It "prevents overlapping AppX install operations" {
-        $script:sync.ProcessRunning = $true
+    It "queues an install job for the selected AppX packages" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
 
         Invoke-WPFAppxInstall
 
-        Should -Invoke -CommandName Show-WinUtilMessage -Times 1 -Exactly -ParameterFilter {
-            $Message -eq "An AppX process is currently running." -and
-                $Title -eq "WinUtil" -and
-                $Button -eq "OK" -and
-                $Icon -eq "Warning"
+        Should -Invoke -CommandName Start-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Name -eq "AppX install"
         }
-        Should -Invoke -CommandName Invoke-WPFRunspace -Times 0 -Exactly
+        $script:capturedAppxInstallParameters.Selected[0] | Should -Be "WPFAppxExample"
     }
 
     It "installs selected AppX packages with their Store IDs" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
 
         Invoke-WPFAppxInstall
-        $script:appxInstallProcessRunningAtLaunch | Should -BeTrue
-        & $script:capturedAppxInstallScriptBlock -selected @("WPFAppxExample") -apps $script:sync.configs.appxHashtable
+        $jobParameters = $script:capturedAppxInstallParameters
+        & $script:capturedAppxInstallScriptBlock @jobParameters
 
-        $script:capturedAppxInstallParameterList[0][1][0] | Should -Be "WPFAppxExample"
         Should -Invoke -CommandName Install-WinUtilAPPX -Times 1 -Exactly -ParameterFilter {
             $Name -eq "Example.Package" -and $StoreId -eq "9EXAMPLE1234"
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Installing Example App (1/1)" -and $Percent -eq 0
+        Should -Invoke -CommandName Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Installing Example App (1/1)" -and $Percent -eq 0
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Installed Example App (1/1)" -and $Percent -eq 100
+        Should -Invoke -CommandName Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Installed Example App (1/1)" -and $Percent -eq 100
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "AppX install finished" -and $Percent -eq 100
-        }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "None" -overlay "checkmark"*'
-        }
-        $script:sync.ProcessRunning | Should -BeFalse
     }
 
-    It "shows failure feedback and clears ProcessRunning when install fails" {
+    It "lets an install failure surface so the job layer can handle it" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
         Mock Install-WinUtilAPPX { throw "Install failed" }
 
         Invoke-WPFAppxInstall
-        & $script:capturedAppxInstallScriptBlock -selected @("WPFAppxExample") -apps $script:sync.configs.appxHashtable
+        $jobParameters = $script:capturedAppxInstallParameters
 
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "AppX install failed" -and $Percent -eq 100
-        }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "Error" -overlay "warning"*'
-        }
-        $script:sync.ProcessRunning | Should -BeFalse
+        { & $script:capturedAppxInstallScriptBlock @jobParameters } | Should -Throw "Install failed"
     }
-}
 
-Describe "Invoke-WPFAppxRemoval entrypoint" {
-    BeforeEach {
-        $script:sync = [Hashtable]::Synchronized(@{
-            ProcessRunning = $false
-            selectedAppx = [System.Collections.Generic.List[string]]::new()
-            configs = @{
-                appxHashtable = @{}
+    It "keeps installing the remaining packages when one returns a failed result" {
+        $script:sync.selectedAppx.Add("WPFAppxExample")
+        $script:sync.configs.appxHashtable.WPFAppxNoSource = [pscustomobject]@{
+            Content = "No Source App"
+            PackageId = "No.Source.Package"
+        }
+        $script:sync.selectedAppx.Add("WPFAppxNoSource")
+        Mock Install-WinUtilAPPX {
+            if ($Name -eq "No.Source.Package") {
+                [pscustomobject]@{
+                    Package = $Name
+                    Manager = "appx"
+                    Action = "Install"
+                    ExitCode = 1
+                    Outcome = "Failed"
+                    Detail = "no install source"
+                }
+            } else {
+                [pscustomobject]@{
+                    Package = $Name
+                    Manager = "appx"
+                    Action = "Install"
+                    ExitCode = 0
+                    Outcome = "Succeeded"
+                    Detail = "exit code 0"
+                }
             }
-        })
-        $script:capturedAppxScriptBlock = $null
-        $script:capturedAppxParameterList = $null
-        $script:appxRemovalProcessRunningAtLaunch = $null
+        }
 
-        Mock Show-WinUtilMessage { "OK" }
-        Mock Invoke-WPFRunspace {
-            $script:appxRemovalProcessRunningAtLaunch = $script:sync.ProcessRunning
-            $script:capturedAppxScriptBlock = $ScriptBlock
-            $script:capturedAppxParameterList = $ParameterList
-            [pscustomobject]@{ MockHandle = $true }
+        Invoke-WPFAppxInstall
+        $jobParameters = $script:capturedAppxInstallParameters
+        & $script:capturedAppxInstallScriptBlock @jobParameters
+
+        Should -Invoke -CommandName Install-WinUtilAPPX -Times 2 -Exactly
+        Should -Invoke Complete-WinUtilPackageRun -Times 1 -Exactly -ParameterFilter {
+            $Action -eq "Install" -and $Results.Count -eq 2 -and
+                @($Results | Where-Object Outcome -EQ "Failed").Count -eq 1 -and
+                @($Results | Where-Object Outcome -EQ "Succeeded").Count -eq 1
         }
     }
 
-    AfterEach {
-        Remove-Variable -Name sync -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name capturedAppxScriptBlock -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name capturedAppxParameterList -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name appxRemovalProcessRunningAtLaunch -Scope Script -ErrorAction SilentlyContinue
-    }
-
-    It "prompts and exits when no AppX packages are selected" {
-        Invoke-WPFAppxRemoval
-
-        Should -Invoke -CommandName Show-WinUtilMessage -Times 1 -Exactly -ParameterFilter {
-            $Message -eq "No AppX Package selected" -and
-                $Title -eq "Error" -and
-                $Button -eq "OK" -and
-                $Icon -eq "Error"
-        }
-        Should -Invoke -CommandName Invoke-WPFRunspace -Times 0 -Exactly
-    }
-
-    It "prevents overlapping AppX removal operations" {
-        $script:sync.ProcessRunning = $true
+    It "passes a skipped Store result to package completion and reports it as skipped" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
-
-        Invoke-WPFAppxRemoval
-
-        Should -Invoke -CommandName Show-WinUtilMessage -Times 1 -Exactly -ParameterFilter {
-            $Message -eq "An AppX process is currently running." -and
-                $Title -eq "WinUtil" -and
-                $Button -eq "OK" -and
-                $Icon -eq "Warning"
-        }
-        Should -Invoke -CommandName Invoke-WPFRunspace -Times 0 -Exactly
-    }
-
-    It "passes selected AppX keys and app metadata to the removal runspace" {
-        $script:sync.selectedAppx.Add("WPFAppxExample")
-        $script:sync.configs.appxHashtable["WPFAppxExample"] = [pscustomobject]@{
-            Content = "Example App"
-            PackageId = "Example.Package"
+        Mock Install-WinUtilAPPX {
+            [pscustomobject]@{
+                Package = "9EXAMPLE1234"
+                Manager = "winget"
+                Action = "Install"
+                ExitCode = -1978335107
+                Outcome = "Skipped"
+                Detail = "elevated context"
+            }
         }
 
-        Invoke-WPFAppxRemoval
-        $script:sync.selectedAppx.Add("WPFAppxChangedAfterLaunch")
+        Invoke-WPFAppxInstall
+        $jobParameters = $script:capturedAppxInstallParameters
+        & $script:capturedAppxInstallScriptBlock @jobParameters
 
-        $script:appxRemovalProcessRunningAtLaunch | Should -BeTrue
-        $script:capturedAppxParameterList[0][1] | Should -HaveCount 1
-        Should -Invoke -CommandName Show-WinUtilMessage -Times 0 -Exactly
-        Should -Invoke -CommandName Invoke-WPFRunspace -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock -is [scriptblock] -and
-                $ParameterList.Count -eq 2 -and
-                $ParameterList[0][0] -eq "selected" -and
-                $ParameterList[0][1][0] -eq "WPFAppxExample" -and
-                $ParameterList[1][0] -eq "apps" -and
-                $ParameterList[1][1]["WPFAppxExample"].PackageId -eq "Example.Package"
+        Should -Invoke Complete-WinUtilPackageRun -Times 1 -Exactly -ParameterFilter {
+            $Action -eq "Install" -and $Results.Count -eq 1 -and $Results[0].Outcome -eq "Skipped"
+        }
+        Should -Invoke Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Skipped Example App (1/1)" -and $Percent -eq 100
         }
     }
+
 }
-
-Describe "Invoke-WPFAppxRemoval runspace body" {
+Describe "Invoke-WPFAppxRemoval" {
     BeforeEach {
         $script:sync = [Hashtable]::Synchronized(@{
-            ProcessRunning = $false
+            ActiveJob = $null
             Form = [pscustomobject]@{ Dispatcher = [pscustomobject]@{} }
             selectedAppx = [System.Collections.Generic.List[string]]::new()
             configs = @{
                 appxHashtable = @{}
             }
         })
-        $script:capturedAppxScriptBlock = $null
+        $script:capturedAppxRemovalScriptBlock = $null
+        $script:capturedAppxRemovalParameters = $null
         $script:apps = @{
             WPFAppxExample = [pscustomobject]@{
                 Content = "Example App"
@@ -568,15 +565,10 @@ Describe "Invoke-WPFAppxRemoval runspace body" {
             }
         }
 
-        Mock Invoke-WPFRunspace {
-            $script:capturedAppxScriptBlock = $ScriptBlock
-            [pscustomobject]@{ MockHandle = $true }
-        }
         Mock Show-WinUtilMessage { "OK" }
         Mock Write-Host { }
         Mock Write-WinUtilLog { }
-        Mock Set-WinUtilTweaksProgressIndicator { }
-        Mock Invoke-WPFUIThread { }
+        Mock Step-WinUtilJob { }
         Mock Stop-Process { }
         Mock Set-ItemProperty { }
         Mock Get-AppxPackage {
@@ -593,21 +585,54 @@ Describe "Invoke-WPFAppxRemoval runspace body" {
             }
         }
         Mock Uninstall-Package { }
+        Mock Start-WinUtilJob {
+            $script:capturedAppxRemovalScriptBlock = $ScriptBlock
+            $script:capturedAppxRemovalParameters = $Parameters
+        }
     }
 
     AfterEach {
         Remove-Variable -Name sync -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name capturedAppxScriptBlock -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name capturedAppxRemovalScriptBlock -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name capturedAppxRemovalParameters -Scope Script -ErrorAction SilentlyContinue
         Remove-Variable -Name apps -Scope Script -ErrorAction SilentlyContinue
     }
 
-    It "removes selected AppX packages and clears ProcessRunning when finished" {
-        $selected = @("WPFAppxExample")
+    It "prompts and exits when no AppX packages are selected" {
+        Invoke-WPFAppxRemoval
+
+        Should -Invoke -CommandName Show-WinUtilMessage -Times 1 -Exactly -ParameterFilter {
+            $Message -eq "No AppX Package selected" -and
+                $Title -eq "Error" -and
+                $Button -eq "OK" -and
+                $Icon -eq "Error"
+        }
+        Should -Invoke -CommandName Start-WinUtilJob -Times 0 -Exactly
+    }
+
+    It "queues a removal job with a snapshot of the selection and app metadata" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
         $script:sync.configs.appxHashtable = $script:apps
 
         Invoke-WPFAppxRemoval
-        & $script:capturedAppxScriptBlock -selected $selected -apps $script:apps
+        $script:sync.selectedAppx.Add("WPFAppxChangedAfterLaunch")
+
+        Should -Invoke -CommandName Start-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Name -eq "AppX" -and $ScriptBlock -is [scriptblock]
+        }
+        Should -Invoke -CommandName Show-WinUtilMessage -Times 0 -Exactly
+        $script:capturedAppxRemovalParameters.Selected | Should -HaveCount 1
+        $script:capturedAppxRemovalParameters.Selected[0] | Should -Be "WPFAppxExample"
+        $script:capturedAppxRemovalParameters.Apps["WPFAppxExample"].PackageId | Should -Be "Example.Package"
+    }
+
+    It "removes the selected packages and reports progress for each one" {
+        $script:sync.selectedAppx.Add("WPFAppxExample")
+        $script:sync.configs.appxHashtable = $script:apps
+
+        Invoke-WPFAppxRemoval
+        $jobParameters = $script:capturedAppxRemovalParameters
+        & $script:capturedAppxRemovalScriptBlock @jobParameters
 
         Should -Invoke -CommandName Get-AppxPackage -Times 1 -Exactly -ParameterFilter {
             $Name -eq "*Example.Package*" -and $AllUsers -eq $true
@@ -618,93 +643,49 @@ Describe "Invoke-WPFAppxRemoval runspace body" {
         Should -Invoke -CommandName Remove-WinUtilProvisionedAPPX -Times 1 -Exactly -ParameterFilter {
             $PackageList.Count -eq 1 -and $PackageList[0] -eq "Example.Package"
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Removing Example App (1/1)" -and $Percent -eq 0
+        Should -Invoke -CommandName Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Removing Example App (1/1)" -and $Percent -eq 0
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Removed Example App (1/1)" -and $Percent -eq 90
+        Should -Invoke -CommandName Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Removed Example App (1/1)" -and $Percent -eq 90
         }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "AppX removal finished" -and $Percent -eq 100
+        Should -Invoke -CommandName Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Removing provisioned AppX packages" -and $Percent -eq 90
         }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "None" -overlay "checkmark"*'
-        }
-        $script:sync.ProcessRunning | Should -BeFalse
     }
 
-    It "shows failure feedback and clears ProcessRunning when removal fails" {
-        $selected = @("WPFAppxExample")
+    It "lets a removal failure surface so the job layer can handle it" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
         $script:sync.configs.appxHashtable = $script:apps
         Mock Remove-WinUtilAPPX { throw "Removal failed" }
 
         Invoke-WPFAppxRemoval
-        & $script:capturedAppxScriptBlock -selected $selected -apps $script:apps
+        $jobParameters = $script:capturedAppxRemovalParameters
 
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "AppX removal failed" -and $Percent -eq 100
-        }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "Error" -overlay "warning"*'
-        }
+        { & $script:capturedAppxRemovalScriptBlock @jobParameters } | Should -Throw "Removal failed"
         Should -Invoke -CommandName Remove-WinUtilProvisionedAPPX -Times 0 -Exactly
-        $script:sync.ProcessRunning | Should -BeFalse
     }
 
-    It "removes packages without UI progress during headless autorun" {
-        $selected = @("WPFAppxExample")
-        $script:sync.Remove("Form")
-        $script:sync.selectedAppx.Add("WPFAppxExample")
-        $script:sync.configs.appxHashtable = $script:apps
-
-        Invoke-WPFAppxRemoval
-        & $script:capturedAppxScriptBlock -selected $selected -apps $script:apps
-
-        Should -Invoke -CommandName Remove-AppxPackage -Times 1 -Exactly
-        Should -Invoke -CommandName Remove-WinUtilProvisionedAPPX -Times 1 -Exactly
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 0 -Exactly
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 0 -Exactly
-        $script:sync.ProcessRunning | Should -BeFalse
-    }
-
-    It "shows failure feedback when provisioned package removal fails" {
-        $selected = @("WPFAppxExample")
+    It "lets a provisioned removal failure surface so the job layer can handle it" {
         $script:sync.selectedAppx.Add("WPFAppxExample")
         $script:sync.configs.appxHashtable = $script:apps
         Mock Remove-WinUtilProvisionedAPPX { throw "Provisioned removal failed" }
 
         Invoke-WPFAppxRemoval
-        & $script:capturedAppxScriptBlock -selected $selected -apps $script:apps
+        $jobParameters = $script:capturedAppxRemovalParameters
 
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "AppX removal failed" -and $Percent -eq 100
-        }
-        Should -Invoke -CommandName Set-WinUtilTweaksProgressIndicator -Times 0 -Exactly -ParameterFilter {
-            $Label -eq "AppX removal finished"
-        }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 1 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "Error" -overlay "warning"*'
-        }
-        Should -Invoke -CommandName Invoke-WPFUIThread -Times 0 -Exactly -ParameterFilter {
-            $ScriptBlock.ToString() -like '*Set-WinUtilTaskbaritem -state "None" -overlay "checkmark"*'
-        }
-        $script:sync.ProcessRunning | Should -BeFalse
+        { & $script:capturedAppxRemovalScriptBlock @jobParameters } | Should -Throw "Provisioned removal failed"
     }
 
     It "applies special cleanup for Xbox overlay, Notepad, and Teams selections" {
-        $selected = @(
-            "WPFAppxMicrosoft_XboxGamingOverlay",
-            "WPFAppxMicrosoft_WindowsNotepad",
-            "WPFAppxMSTeams"
-        )
-        foreach ($key in $selected) {
+        foreach ($key in @("WPFAppxMicrosoft_XboxGamingOverlay", "WPFAppxMicrosoft_WindowsNotepad", "WPFAppxMSTeams")) {
             $script:sync.selectedAppx.Add($key)
         }
         $script:sync.configs.appxHashtable = $script:apps
 
         Invoke-WPFAppxRemoval
-        & $script:capturedAppxScriptBlock -selected $selected -apps $script:apps
+        $jobParameters = $script:capturedAppxRemovalParameters
+        & $script:capturedAppxRemovalScriptBlock @jobParameters
 
         Should -Invoke -CommandName Stop-Process -Times 1 -Exactly -ParameterFilter {
             $Name -eq "GameBarFTServer" -and
@@ -736,6 +717,5 @@ Describe "Invoke-WPFAppxRemoval runspace body" {
             $PackageList[1] -eq "Microsoft.WindowsNotepad" -and
             $PackageList[2] -eq "MSTeams"
         }
-        $script:sync.ProcessRunning | Should -BeFalse
     }
 }

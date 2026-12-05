@@ -44,15 +44,16 @@ The compile flow is:
 
 1. Initialize shared state with `$sync = [Hashtable]::Synchronized(@{})` and `$sync.configs = @{}`.
 2. Read `scripts/start.ps1`.
-3. Replace `#{replaceme}` in startup code with the current `yy.MM.dd` build date.
+3. Replace `#{replaceme}` in startup code with the current `yy.MM.dd` build date, and `#{islocalcompile}` with `false` when running in GitHub Actions or `true` otherwise.
 4. Append raw content from all files under `functions/` recursively.
 5. For every file in `config/`, parse JSON and embed it into `$sync.configs.<basename>`.
 6. Special-case `config/applications.json` so application keys are emitted with the `WPFInstall` prefix.
-7. Embed `xaml/inputXML.xaml` as `$inputXML`.
-8. Embed `tools/autounattend.xml` as `$WinUtilAutounattendXml`.
-9. Append `scripts/main.ps1`.
-10. Write the combined script to `winutil.ps1`.
-11. If `-Run` is supplied, execute the generated script.
+7. Embed every `config/icons/*.png` as a base64 map in `$sync.configs.icons`, keyed by the application key in `config/applications.json`.
+8. Embed `xaml/inputXML.xaml` as `$inputXML`.
+9. Embed `tools/autounattend.xml` as `$WinUtilAutounattendXml`.
+10. Append `scripts/main.ps1`.
+11. Write the combined script to `winutil.ps1`.
+12. If `-Run` is supplied, execute the generated script.
 
 The generated script must have everything it needs from repository sources embedded or appended by this process.
 

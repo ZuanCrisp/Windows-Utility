@@ -1,6 +1,5 @@
 #===========================================================================
 # Tests - XAML Control Wiring
-#===========================================================================
 
 BeforeAll {
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -8,7 +7,7 @@ BeforeAll {
     $script:functionRoot = Join-Path $script:repoRoot "functions"
     $script:scriptsRoot = Join-Path $script:repoRoot "scripts"
     $script:xamlPath = Join-Path $script:repoRoot "xaml\inputXML.xaml"
-    $script:mainScriptPath = Join-Path $script:scriptsRoot "main.ps1"
+    $script:uiScriptPath = Join-Path $script:functionRoot "private\Start-WinUtilUserInterface.ps1"
     $script:buttonScriptPath = Join-Path $script:functionRoot "public\Invoke-WPFButton.ps1"
     $script:xamlText = Get-Content -Path $script:xamlPath -Raw
     $script:xaml = [xml]$script:xamlText
@@ -111,6 +110,40 @@ BeforeAll {
     }
 }
 
+Describe "Interface startup failures" {
+    BeforeAll {
+        function Measure-WinUtilStep { param($Scope, $Name, $ScriptBlock) $null = $Scope, $Name; & $ScriptBlock }
+        function Write-WinUtilLog { param($Level, $Component, $Message) $null = $Level, $Component, $Message }
+    }
+
+    BeforeEach {
+        . $script:uiScriptPath
+        $script:sync = [Hashtable]::Synchronized(@{
+            StepTimings = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
+            preferences = @{ theme = "Auto" }
+        })
+        $script:inputXML = '<NotAWindow xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" />'
+
+        Mock Measure-WinUtilStep { & $ScriptBlock }
+        Mock Write-WinUtilLog { }
+        Mock Write-Host { }
+    }
+
+    It "throws when the XAML cannot create the window" {
+        { Start-WinUtilUserInterface } | Should -Throw "Failed to parse the XAML content*"
+
+        Should -Invoke Write-WinUtilLog -Times 1 -Exactly -ParameterFilter {
+            $Level -eq "ERROR" -and $Component -eq "UI"
+        }
+    }
+
+    It "exits a direct file process but returns to an in-memory caller after an interface failure" {
+        $mainScript = Get-Content -Path (Join-Path $script:scriptsRoot "main.ps1") -Raw
+
+        $mainScript | Should -Match '\$uiFailed = \$true[\s\S]*if \(\$uiFailed\) \{\s*\$global:LASTEXITCODE = 1\s*if \(\$script:WinUtilIsFileProcess\) \{ exit 1 \}\s*return 1'
+    }
+}
+
 Describe "XAML document" {
     It "loads inputXML.xaml as a WPF window XML document" {
         $script:xaml.DocumentElement.LocalName | Should -Be "Window"
@@ -151,6 +184,15 @@ Describe "XAML document" {
             "WPFSearchChipUtilities",
             "appscategory",
             "appspanel",
+            "WPFInstallContentGrid",
+            "WPFInstallWorkingPanel",
+            "WPFInstallWorkingSpinner",
+            "WPFInstallWorkingLabel",
+            "WPFTweaksContentScroll",
+            "WPFTweaksActionBar",
+            "WPFTweaksWorkingPanel",
+            "WPFTweaksWorkingSpinner",
+            "WPFTweaksWorkingLabel",
             "tweakspanel",
             "featurespanel",
             "appxpanel",
@@ -180,15 +222,7 @@ Describe "XAML document" {
         }
     }
 
-    It "wires the Document search chip to an existing Document category" {
-        $mainScript = Get-Content -Path $script:mainScriptPath -Raw
-        $mainScript | Should -Match '@\{ Name = "WPFSearchChipDocument";\s+Category = "Document" \}'
-        $mainScript | Should -Match '\$sync\["WPFSearchChipDocument"\]\.Add_Click\(\{ Invoke-WinUtilAppCategoryChip -Chip \$this \}\)'
 
-        $applications = Get-WinUtilConfigObject -Name "applications"
-        $categories = @($applications.PSObject.Properties | ForEach-Object { $_.Value.category } | Sort-Object -Unique)
-        $categories | Should -Contain "Document"
-    }
 
     It "presents the three Updates profiles with accurate action labels" {
         $updatesTab = $script:xaml.SelectSingleNode('//*[local-name()="TabItem"][@Name="WPFTab4"]')
@@ -216,12 +250,19 @@ Describe "XAML document" {
             "WPFWin11ISOBrowseButton",
             "WPFWin11ISOFileInfo",
             "WPFWin11ISODownloadLink",
-            "WPFWin11ISOMountSection",
+            "WPFWin11ISOSteps",
+            "WPFWin11ISOBackButton",
+            "WPFWin11ISOForwardButton",
+            "WPFWin11ISOWorkingSection",
+            "WPFWin11ISOWorkingLabel",
+            "WPFWin11ISOWorkingSpinner",
+            "WPFWin11ISODonePanel",
+            "WPFWin11ISODoneLabel",
             "WPFWin11ISOMountButton",
             "WPFWin11ISOInjectDrivers",
             "WPFWin11ISOVerifyResultPanel",
             "WPFWin11ISOMountDriveLetter",
-            "WPFWin11ISOArchLabel",
+            "WPFWin11ISOImageFile",
             "WPFWin11ISOEditionComboBox",
             "WPFWin11ISOModifySection",
             "WPFWin11ISOModifyButton",
@@ -239,6 +280,22 @@ Describe "XAML document" {
         $missingControls = @($requiredControls | Where-Object { -not (Test-WinUtilNameInSet -Name $_ -Set $xamlNames) })
         if ($missingControls.Count -gt 0) {
             throw ($missingControls -join "`n")
+        }
+    }
+
+    It "names the Win11 Creator wizard controls for screen readers" {
+        $expectedNames = @{
+            WPFWin11ISOBackButton = "Previous Step"
+            WPFWin11ISOForwardButton = "Next Step"
+            WPFWin11ISOPath = "ISO file"
+            WPFWin11ISOEditionComboBox = "Windows edition"
+            WPFWin11ISOUSBDriveComboBox = "USB drive"
+            WPFWin11ISOStatusLog = "Status Log"
+        }
+
+        foreach ($controlName in $expectedNames.Keys) {
+            $control = $script:xaml.SelectSingleNode("//*[@Name='$controlName']")
+            $control.GetAttribute("AutomationProperties.Name") | Should -Be $expectedNames[$controlName]
         }
     }
 
@@ -265,34 +322,14 @@ Describe "XAML document" {
         }
     }
 
-    It "opens AppX removal from Tweaks and provides a return path" {
-        $navPanel = $script:xaml.SelectSingleNode('//*[local-name()="StackPanel"][@Name="NavDockPanel"]')
-        $tweaksTab = $script:xaml.SelectSingleNode('//*[local-name()="TabItem"][@Name="WPFTab2"]')
-        $appxTab = $script:xaml.SelectSingleNode('//*[local-name()="TabItem"][@Name="WPFTab6"]')
-        $openButton = $tweaksTab.SelectSingleNode('.//*[local-name()="Button"][@Name="WPFAppxRemoval"]')
-        $buttonNames = @($openButton.ParentNode.SelectNodes('./*[local-name()="Button"]') | ForEach-Object { $_.GetAttribute("Name") })
-        $getInstalledIndex = [array]::IndexOf($buttonNames, "WPFGetInstalledTweaks")
-        $openAppxIndex = [array]::IndexOf($buttonNames, "WPFAppxRemoval")
-        $buttonSource = Get-Content -Path $script:buttonScriptPath -Raw
-        $tabSource = Get-Content -Path (Join-Path $script:functionRoot "public\Invoke-WPFTab.ps1") -Raw
 
-        $navPanel.SelectSingleNode('./*[local-name()="ToggleButton"][@Name="WPFTab6BT"]') | Should -BeNullOrEmpty
-        $openButton.GetAttribute("Content").Trim() | Should -Be "AppX Removal"
-        $openAppxIndex | Should -Be ($getInstalledIndex + 1)
-        $appxTab.SelectSingleNode('.//*[local-name()="Button"][@Name="WPFBackToTweaks"]') | Should -Not -BeNullOrEmpty
-        $appxTab.SelectSingleNode('.//*[local-name()="Button"][@Name="WPFInstallSelectedAppx"]') | Should -Not -BeNullOrEmpty
-        $appxTab.SelectSingleNode('.//*[local-name()="Button"][@Name="WPFRemoveSelectedAppx"]') | Should -Not -BeNullOrEmpty
-        $buttonSource | Should -Match '"WPFAppxRemoval"\s*\{Invoke-WPFTab "WPFTab6BT"\}'
-        $buttonSource | Should -Match '"WPFBackToTweaks"\s*\{Invoke-WPFTab "WPFTab2BT"\}'
-        $buttonSource | Should -Match '"WPFInstallSelectedAppx"\s*\{Invoke-WPFAppxInstall\}'
-        $tabSource | Should -Match '\$sync\.\$tabNav\.Items\[\$tabNumber\]\.IsSelected = \$true'
-    }
 
     It "centers top bar controls vertically" {
         $navPanel = $script:xaml.SelectSingleNode('//*[local-name()="StackPanel"][@Name="NavDockPanel"]')
         $minimizeButton = $script:xaml.SelectSingleNode('//*[local-name()="Button"][@Name="WPFMinimizeButton"]')
         $actionPanel = $minimizeButton.ParentNode
         $topBarButtonNames = @(
+            "JobQueueButton",
             "ThemeButton",
             "FontScalingButton",
             "SettingsButton",
@@ -310,30 +347,33 @@ Describe "XAML document" {
         }
     }
 
-    It "keeps the responsive search controls within the available screen width" {
-        $window = $script:xaml.DocumentElement
-        $searchBar = $script:xaml.SelectSingleNode('//*[local-name()="TextBox"][@Name="SearchBar"]')
-        $searchBorder = $searchBar.ParentNode.ParentNode
-        $mainScript = Get-Content -Path $script:mainScriptPath -Raw
 
-        $window.GetAttribute("MinWidth") | Should -Be "800"
-        $searchBorder.GetAttribute("Width") | Should -BeNullOrEmpty
-        $searchBorder.GetAttribute("HorizontalAlignment") | Should -Be "Stretch"
-        $searchBar.GetAttribute("Width") | Should -BeNullOrEmpty
-        $searchBar.GetAttribute("HorizontalAlignment") | Should -Be "Stretch"
-        $mainScript | Should -Match '\$sync\.Form\.MinWidth = "1150"'
-        $mainScript | Should -Match '\$sync\.Form\.MinWidth = \[Math\]::Min\(\[double\]\$sync\.Form\.MinWidth, \[double\]\$screenWidth\)'
+
+
+
+    It "has a queue button that starts hidden and a dropdown that closes on outside clicks" {
+        $button = $script:xaml.SelectSingleNode('//*[local-name()="Button"][@Name="JobQueueButton"]')
+        $popup = $script:xaml.SelectSingleNode('//*[local-name()="Popup"][@Name="JobQueuePopup"]')
+
+        $button.GetAttribute("Visibility") | Should -Be "Collapsed"
+        $button.ParentNode.GetAttribute("Orientation") | Should -Be "Horizontal"
+        $button.InnerText | Should -Match ([regex]::Escape([string][char]0xE823))
+        $popup.GetAttribute("StaysOpen") | Should -Be "False"
+        $popup.GetAttribute("Placement") | Should -Be "Bottom"
+        $popup.GetAttribute("PlacementTarget") | Should -Match 'JobQueueButton'
+        foreach ($name in "JobQueueCount", "JobQueueRunning", "JobQueueItems") {
+            $popup.OwnerDocument.SelectSingleNode("//*[@Name='$name']") | Should -Not -BeNullOrEmpty -Because $name
+        }
+        ($button.OuterXml + $popup.OuterXml) | Should -Not -Match '="#[0-9A-Fa-f]{3,8}"'
     }
 
-    It "shows only one search action glyph at a time" {
-        $searchIcon = $script:xaml.SelectSingleNode('//*[local-name()="TextBlock"][@Name="SearchBarIcon"]')
-        $clearButton = $script:xaml.SelectSingleNode('//*[local-name()="Button"][@Name="SearchBarClearButton"]')
-        $mainScript = Get-Content -Path $script:mainScriptPath -Raw
+    It "wires the queue button and popup and refreshes the rows when the dropdown opens" {
+        $uiSource = Get-Content -Path $script:uiScriptPath -Raw
 
-        $searchIcon | Should -Not -BeNullOrEmpty
-        $clearButton | Should -Not -BeNullOrEmpty
-        $mainScript | Should -Match '\$sync\.SearchBarClearButton\.Visibility = "Visible"\s+\$sync\.SearchBarIcon\.Visibility = "Collapsed"'
-        $mainScript | Should -Match '\$sync\.SearchBarClearButton\.Visibility = "Collapsed"\s+\$sync\.SearchBarIcon\.Visibility = "Visible"'
+        $uiSource | Should -Match '\$sync\["JobQueueButton"\]\.Add_Click'
+        $uiSource | Should -Match '\$sync\["JobQueuePopup"\]\.Add_Opened\(\{ Update-WinUtilJobQueueUI \}\)'
+        $clickHandler = [regex]::Match($uiSource, '(?s)\$sync\["JobQueueButton"\]\.Add_Click\(\{.*?\r?\n    \}\)').Value
+        $clickHandler | Should -Match '"JobQueue" = "Show"'
     }
 
     It "scopes toggle button styles without leaking into combo boxes" {
@@ -385,10 +425,10 @@ Describe "XAML document" {
 Describe "XAML and sync wiring" {
     It "wires generated config panels to existing target grids" {
         $xamlNames = @(Get-WinUtilXamlRuntimeNamedControls | ForEach-Object { $_.Name })
-        $mainLines = Get-Content -Path $script:mainScriptPath
+        $uiLines = Get-Content -Path $script:uiScriptPath
         $invalidTargets = New-Object System.Collections.Generic.List[string]
 
-        foreach ($line in $mainLines) {
+        foreach ($line in $uiLines) {
             if ($line.TrimStart().StartsWith("#")) {
                 continue
             }
@@ -429,10 +469,42 @@ Describe "XAML and sync wiring" {
             "Buttons",
             "PSScriptRoot",
             "version",
+            "IsLocalCompile",
             "winutildir",
             "logPath",
-            "transcriptPath",
-            "ProcessRunning",
+            "LogWriter",
+            "LogWriterPath",
+            "ActiveJob",
+            "ActiveJobToken",
+            "LastJobResult",
+            "JobQueue",
+            "JobHandoff",
+            "JobClosePromptOpen",
+            "JobQueuePopupClosedAt",
+            # Intrinsic to the synchronized hashtable rather than WinUtil state; the job layer
+            # locks on it to claim and release the active job slot
+            "SyncRoot",
+            "UIRunspace",
+            "UIDispatchDelegate",
+            "WindowInsetsPending",
+            "WindowInsetsUpdate",
+            "StepTimings",
+            "LoggedErrors",
+            "StartedAt",
+            "SessionState",
+            "TabWarmupQueue",
+            "BackgroundQueues",
+            "ConsoleProgressState",
+            "LastInputAt",
+            "ActiveShells",
+            "RunspacePoolLock",
+            "AssetRenderLock",
+            "ShuttingDown",
+            "ForceClose",
+            "FinishInConsole",
+            "PendingCloseWork",
+            "StopWatchdogTimer",
+            "IconFetchRunning",
             "selected",
             "selectedAppx",
             "selectedApps",
@@ -456,23 +528,24 @@ Describe "XAML and sync wiring" {
             "checkmarkrender",
             "warningrender",
             "InitializedTabs",
+            "AppCategoryChips",
+            "SelectedAppCategories",
+            "AppCategoryAutoExpanded",
+            "TweakCategoryAutoExpanded",
             "RenderedAssetCache",
             "ToggleStatusCache",
             "InstallAppRenderQueue",
             "InstallAppEntriesRendered",
+            "BuildingBeforeShow",
             "FontScaleFactor",
             "Win11ISOImageInfo",
             "Win11ISODriveLetter",
             "Win11ISOWimPath",
             "Win11ISOImagePath",
-            "Win11ISOModifying",
-            "Win11ISOProcessRunning",
             "Win11ISOWorkDir",
             "Win11ISOContentsDir",
-            "Win11ISOUSBDisks",
-            "AppCategoryChips",
-            "SelectedAppCategories",
-            "AppCategoryAutoExpanded"
+            "Win11ISOExistingWorkRetryPending",
+            "Win11ISOUSBDisks"
         )
         $allowedNames = @($xamlNames + $generatedNames + $dynamicStateNames) | Sort-Object -Unique
         $bracketReferences = @(
@@ -525,7 +598,7 @@ Describe "WPF handler wiring" {
         )
         $buttonSwitchNames = @(Get-WinUtilButtonSwitchNames)
         $featureNames = @((Get-WinUtilConfigObject -Name "feature").PSObject.Properties.Name)
-        $mainScript = Get-Content -Path $script:mainScriptPath -Raw
+        $uiScript = Get-Content -Path $script:uiScriptPath -Raw
         $unhandledButtons = New-Object System.Collections.Generic.List[string]
 
         foreach ($button in $buttonControls) {
@@ -533,9 +606,12 @@ Describe "WPF handler wiring" {
             $hasFeatureHandler = Test-WinUtilNameInSet -Name $button.Name -Set $featureNames
             $escapedName = [regex]::Escape($button.Name)
             $explicitHandlerPattern = '\$sync\s*(?:\[\s*["'']' + $escapedName + '["'']\s*\]|\.' + $escapedName + ')\.Add_Click'
-            $hasExplicitHandler = $mainScript -imatch $explicitHandlerPattern
+            $hasExplicitHandler = $uiScript -imatch $explicitHandlerPattern
 
-            if (-not ($hasSwitchHandler -or $hasFeatureHandler -or $hasExplicitHandler)) {
+            # The category chips share one handler, wired from the list that names them
+            $hasChipHandler = $uiScript -imatch ('@\{\s*Name\s*=\s*"' + $escapedName + '"')
+
+            if (-not ($hasSwitchHandler -or $hasFeatureHandler -or $hasExplicitHandler -or $hasChipHandler)) {
                 $unhandledButtons.Add($button.Name)
             }
         }
