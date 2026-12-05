@@ -11,8 +11,11 @@ BeforeAll {
     function Invoke-WPFRunspace {
         param($ArgumentList, $ParameterList, [scriptblock]$ScriptBlock)
     }
-    function Set-WinUtilTweaksProgressIndicator {
-        param($Visible, $Label, $Percent)
+    function Start-WinUtilJob {
+        param([string]$Name, [scriptblock]$ScriptBlock, [hashtable]$Parameters, [string]$Description, [switch]$DisableAppList)
+    }
+    function Step-WinUtilJob {
+        param([string]$Status, [int]$Percent, [string]$State, [string]$Overlay)
     }
     function Show-WinUtilMessage {
         param($Message, $Title, $Button, $Icon)
@@ -42,7 +45,7 @@ Describe "Save-WinUtilFile" {
         [System.IO.File]::WriteAllBytes($sourcePath, $sourceBytes)
         $reportedProgress = [System.Collections.Generic.List[int]]::new()
 
-        Save-WinUtilFile -Uri ([uri]$sourcePath) -DestinationPath $destinationPath -ProgressCallback {
+        Save-WinUtilFile -Uri ([uri]::new($sourcePath, [System.UriKind]::Absolute)) -DestinationPath $destinationPath -ProgressCallback {
             param($percent)
             $reportedProgress.Add($percent)
         }
@@ -50,90 +53,124 @@ Describe "Save-WinUtilFile" {
         [System.IO.File]::ReadAllBytes($destinationPath) | Should -Be $sourceBytes
         $reportedProgress[-1] | Should -Be 100
     }
+
+    It "passes the total size in bytes alongside the percentage" {
+        $sourcePath = Join-Path $TestDrive "sized.bin"
+        $destinationPath = Join-Path $TestDrive "sized-copy.bin"
+        [System.IO.File]::WriteAllBytes($sourcePath, [byte[]](0..255))
+        $reported = [System.Collections.Generic.List[hashtable]]::new()
+
+        Save-WinUtilFile -Uri ([uri]::new($sourcePath, [System.UriKind]::Absolute)) -DestinationPath $destinationPath -ProgressCallback {
+            param($percent, $totalBytes)
+            $reported.Add(@{ Percent = $percent; Total = $totalBytes })
+        }
+
+        $reported[-1].Percent | Should -Be 100
+        $reported[-1].Total | Should -Be 256
+    }
 }
 
 Describe "Invoke-WPFOOSU" {
     BeforeEach {
         New-WinUtilOOSUTestContext
-        $script:capturedScriptBlock = $null
-        $script:capturedParameterList = $null
+        $script:capturedJob = $null
 
-        Mock Invoke-WPFRunspace {
-            $script:capturedScriptBlock = $ScriptBlock
-            $script:capturedParameterList = $ParameterList
-            [pscustomobject]@{ MockHandle = $true }
+        Mock Start-WinUtilJob {
+            $script:capturedJob = [pscustomobject]@{
+                Name = $Name
+                ScriptBlock = $ScriptBlock
+                Parameters = $Parameters
+            }
         }
-        Mock Set-WinUtilTweaksProgressIndicator { }
+        Mock Step-WinUtilJob { }
         Mock Show-WinUtilMessage { }
         Mock Write-WinUtilLog { }
         Mock Start-Process { }
-        Mock Write-Error { }
     }
 
     AfterEach {
         Remove-Variable -Name sync -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name capturedScriptBlock -Scope Script -ErrorAction SilentlyContinue
-        Remove-Variable -Name capturedParameterList -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name capturedJob -Scope Script -ErrorAction SilentlyContinue
     }
 
-    It "queues the download in a background runspace" {
+    It "queues the download as a job with the download path" {
         Invoke-WPFOOSU
 
-        $script:sync.ProcessRunning | Should -BeTrue
-        Should -Invoke Invoke-WPFRunspace -Times 1 -Exactly
-        $script:capturedParameterList[0][0] | Should -Be "downloadPath"
-        $script:capturedParameterList[0][1] | Should -Be (Join-Path $TestDrive "ooshutup10.exe")
+        Should -Invoke Start-WinUtilJob -Times 1 -Exactly -ParameterFilter { $Name -eq "OOSU" }
+        $script:capturedJob.Parameters.DownloadPath | Should -Be (Join-Path $TestDrive "ooshutup10.exe")
     }
 
-    It "does not start while another process is running" {
-        New-WinUtilOOSUTestContext -ProcessRunning $true
-
-        Invoke-WPFOOSU
-
-        Should -Invoke Show-WinUtilMessage -Times 1 -Exactly -ParameterFilter {
-            $Message -eq "Another process is currently running." -and
-                $Title -eq "WinUtil" -and
-                $Button -eq "OK" -and
-                $Icon -eq "Warning"
-        }
-        Should -Not -Invoke Invoke-WPFRunspace
-    }
-
-    It "maps download progress to the window indicator and launches O&O ShutUp10++" {
+    It "maps download progress to the job indicator and launches O&O ShutUp10++" {
         Mock Save-WinUtilFile {
             & $ProgressCallback 35
             & $ProgressCallback 100
         }
 
         Invoke-WPFOOSU
-        & $script:capturedScriptBlock -downloadPath $script:capturedParameterList[0][1]
+        $jobParameters = $script:capturedJob.Parameters
+        & $script:capturedJob.ScriptBlock @jobParameters
 
-        Should -Invoke Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Downloading O&O ShutUp10++ (0%)" -and $Percent -eq 0
+        Should -Invoke Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Downloading O&O ShutUp10++ (35%)" -and $Percent -eq 35
         }
-        Should -Invoke Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "Downloading O&O ShutUp10++ (35%)" -and $Percent -eq 35
-        }
-        Should -Invoke Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "O&O ShutUp10++ launched" -and $Percent -eq 100
+        Should -Invoke Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Launching O&O ShutUp10++" -and $Percent -eq 100
         }
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
             $FilePath -eq (Join-Path $TestDrive "ooshutup10.exe")
         }
-        $script:sync.ProcessRunning | Should -BeFalse
     }
 
-    It "shows failure progress and clears the running state when the download fails" {
+    It "shows the download size next to the percentage" {
+        Mock Save-WinUtilFile {
+            & $ProgressCallback 35 85689344
+        }
+
+        Invoke-WPFOOSU
+        $jobParameters = $script:capturedJob.Parameters
+        & $script:capturedJob.ScriptBlock @jobParameters
+
+        Should -Invoke Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Downloading O&O ShutUp10++ (35% of 82 MB)" -and $Percent -eq 35
+        }
+    }
+
+    It "falls back to the plain percentage when the server sends no size" {
+        Mock Save-WinUtilFile {
+            & $ProgressCallback 100 -1
+        }
+
+        Invoke-WPFOOSU
+        $jobParameters = $script:capturedJob.Parameters
+        & $script:capturedJob.ScriptBlock @jobParameters
+
+        Should -Invoke Step-WinUtilJob -Times 1 -Exactly -ParameterFilter {
+            $Status -eq "Downloading O&O ShutUp10++ (100%)" -and $Percent -eq 100
+        }
+    }
+
+    It "lets a download failure surface so the job layer can handle it" {
         Mock Save-WinUtilFile { throw "download failed" }
 
         Invoke-WPFOOSU
-        & $script:capturedScriptBlock -downloadPath $script:capturedParameterList[0][1]
+        $jobParameters = $script:capturedJob.Parameters
 
-        Should -Invoke Set-WinUtilTweaksProgressIndicator -Times 1 -Exactly -ParameterFilter {
-            $Visible -eq $true -and $Label -eq "O&O ShutUp10++ download failed" -and $Percent -eq 100
-        }
+        { & $script:capturedJob.ScriptBlock @jobParameters } | Should -Throw "download failed"
         Should -Not -Invoke Start-Process
-        Should -Invoke Write-Error -Times 1 -Exactly
-        $script:sync.ProcessRunning | Should -BeFalse
+    }
+}
+
+Describe "O&O ShutUp10++ button" {
+    It "tells the user it downloads the tool before anything starts" {
+        $tweaks = Get-Content (Join-Path $script:repoRoot "config\tweaks.json") -Raw | ConvertFrom-Json
+
+        $tweaks.WPFOOSUbutton.Description | Should -Match "(?i)download"
+        $tweaks.WPFOOSUbutton.Description | Should -Match "MB"
+    }
+
+    It "is rendered with its description as the tooltip" {
+        $renderer = Get-Content (Join-Path $script:repoRoot "functions\public\Invoke-WPFUIElements.ps1") -Raw
+
+        $renderer | Should -Match '\$button\.ToolTip\s*=\s*\$entryInfo\.Description'
     }
 }

@@ -33,7 +33,7 @@ BeforeAll {
             $env:WINUTIL_TEST_PARSE_PATHS = @($Path) -join [Environment]::NewLine
             $parseScript = @'
 $ErrorActionPreference = 'Stop'
-$paths = $env:WINUTIL_TEST_PARSE_PATHS -split "`r?`n" | Where-Object { $_ }
+$paths = $env:WINUTIL_TEST_PARSE_PATHS -split '\r?\n' | Where-Object { $_ }
 $failed = @()
 
 foreach ($path in $paths) {
@@ -43,7 +43,7 @@ foreach ($path in $paths) {
 
     if ($syntaxErrors.Count -ne 0) {
         $messages = $syntaxErrors | ForEach-Object { $_.Message }
-        $failed += "[$path] $($messages -join '; ')"
+        $failed += ('[' + $path + '] ' + ($messages -join '; '))
     }
 }
 
@@ -132,10 +132,12 @@ Describe "Compiled WinUtil sanity" {
             ('$sync.configs.applications = @' + "'"),
             ('$inputXML = @' + "'"),
             ('$WinUtilAutounattendXml = @' + "'"),
-            "SessionStateVariableEntry -ArgumentList 'sync'",
+            "SessionStateVariableEntry",
             "SessionStateFunctionEntry",
             "[runspacefactory]::CreateRunspacePool",
-            "function Invoke-WPFRunspace"
+            "[runspacefactory]::CreateRunspace(`$Host, (New-WinUtilSessionState))",
+            "function Invoke-WPFRunspace",
+            "function Start-WinUtilJob"
         )
 
         foreach ($snippet in $requiredSnippets) {
@@ -178,7 +180,7 @@ Describe "Compiled WinUtil sanity" {
             ('$sync.configs.applications = @' + "'"),
             ('$inputXML = @' + "'"),
             ('$WinUtilAutounattendXml = @' + "'"),
-            '$sync.SearchBarClearButton.Add_Click({'
+            '$uiShell.AddScript({ Start-WinUtilUserInterface })'
         )
 
         $lastIndex = -1
@@ -198,16 +200,23 @@ Describe "Compiled WinUtil sanity" {
     It "replaces the generated build date placeholder" {
         $content = Get-Content -Path $script:compiledPath -Raw
         $expectedBuildDate = Get-Date -Format "yy.MM.dd"
+        $expectedLocalCompile = (-not [string]::Equals($env:GITHUB_ACTIONS, "true", [StringComparison]::OrdinalIgnoreCase)).ToString().ToLowerInvariant()
 
         $content | Should -Not -Match ([regex]::Escape("#{replaceme}"))
+        $content | Should -Not -Match ([regex]::Escape("#{islocalcompile}"))
         $content | Should -Match ([regex]::Escape('$sync.version = "' + $expectedBuildDate + '"'))
+        $content | Should -Match ([regex]::Escape('$sync.IsLocalCompile = "' + $expectedLocalCompile + '" -eq "true"'))
     }
 }
 
 Describe "Runspace sanity" {
     BeforeAll {
+        . (Join-Path $script:repoRoot "functions\private\Get-WinUtilRunspacePoolLock.ps1")
+        . (Join-Path $script:repoRoot "functions\private\Register-WinUtilRunspaceCleanup.ps1")
         . (Join-Path $script:repoRoot "functions\public\Invoke-WPFRunspace.ps1")
         . (Join-Path $script:repoRoot "functions\private\Close-WinUtilRunspacePool.ps1")
+        . (Join-Path $script:repoRoot "functions\private\Stop-WinUtilActiveWork.ps1")
+        . (Join-Path $script:repoRoot "functions\private\New-WinUtilSessionState.ps1")
         . (Join-Path $script:repoRoot "functions\private\Initialize-WinUtilRunspacePool.ps1")
     }
 
