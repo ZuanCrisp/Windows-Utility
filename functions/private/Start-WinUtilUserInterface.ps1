@@ -417,6 +417,10 @@ function Start-WinUtilUserInterface {
         Invoke-WPFPopup -Action "Hide" -Popups @("Theme")
         Invoke-WinutilThemeChange -theme "Light"
     })
+    $sync["NeonSunsetThemeMenuItem"].Add_Click({
+        Invoke-WPFPopup -Action "Hide" -Popups @("Theme")
+        Invoke-WinutilThemeChange -theme "NeonSunset"
+    })
 
     # A popup that closes on outside clicks also closes on the click that would toggle it, which
     # would then reopen it, so a click straight after a close is that same click

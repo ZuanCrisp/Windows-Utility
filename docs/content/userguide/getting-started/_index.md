@@ -90,6 +90,8 @@ Winutil opens with a clean, tabbed interface:
 - **Updates**: Manage Windows updates
 - **Win11 Creator**: Build a customized Windows 11 ISO from an official Microsoft image.
 
+**Themes**: Use the theme button in the top bar to switch between **Auto** (follows Windows), **Dark**, **Light**, and **Neon Sunset**, a pink and purple sunset gradient with neon accents.
+
 ## Your First Actions
 
 Here are some recommended first steps for new users:

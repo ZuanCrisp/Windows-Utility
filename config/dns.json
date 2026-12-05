@@ -56,5 +56,19 @@
         "Primary6": "2a10:50c0::bad1:ff",
         "Secondary6": "2a10:50c0::bad2:ff",
         "DohTemplate": "https://family.adguard-dns.com/dns-query"
+    },
+    "CleanBrowsing_Family":{
+        "Primary": "185.228.168.168",
+        "Secondary": "185.228.169.168",
+        "Primary6": "2a0d:2a00:1::",
+        "Secondary6": "2a0d:2a00:2::",
+        "DohTemplate": "https://doh.cleanbrowsing.org/doh/family-filter/"
+    },
+    "CleanBrowsing_Adult":{
+        "Primary": "185.228.168.10",
+        "Secondary": "185.228.169.11",
+        "Primary6": "2a0d:2a00:1::1",
+        "Secondary6": "2a0d:2a00:2::1",
+        "DohTemplate": "https://doh.cleanbrowsing.org/doh/adult-filter/"
     }
 }

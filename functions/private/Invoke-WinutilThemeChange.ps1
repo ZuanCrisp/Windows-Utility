@@ -29,7 +29,7 @@ function Invoke-WinutilThemeChange {
             'Set-ThemeResourceProperty' helper function to modify the application's resources.
 
         .PARAMETER currentTheme
-            The name of the theme to be applied. Common values are "Light", "Dark", or "shared".
+            The name of the theme to be applied. Common values are "Light", "Dark", "NeonSunset", or "shared".
         #>
         param (
             [string]$currentTheme
@@ -146,6 +146,10 @@ function Invoke-WinutilThemeChange {
         "Light" {
             Set-WinutilTheme -currentTheme $sync.preferences.theme
             $themeButtonIcon = [char]0xE706
+        }
+        "NeonSunset" {
+            Set-WinutilTheme -currentTheme $sync.preferences.theme
+            $themeButtonIcon = [char]0xE790
         }
     }
 

@@ -1244,6 +1244,11 @@
                                     <ToolTip Content="Use Light Theme"/>
                                 </MenuItem.ToolTip>
                             </MenuItem>
+                            <MenuItem FontSize="{DynamicResource ButtonFontSize}" Header="Neon Sunset" Name="NeonSunsetThemeMenuItem" Foreground="{DynamicResource MainForegroundColor}">
+                                <MenuItem.ToolTip>
+                                    <ToolTip Content="Use the Neon Sunset Theme (pink and purple gradient)"/>
+                                </MenuItem.ToolTip>
+                            </MenuItem>
                         </StackPanel>
                     </Border>
                 </Popup>

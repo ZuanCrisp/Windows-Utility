@@ -236,6 +236,20 @@ Describe "Invoke-WinutilThemeChange" {
         $script:sync.Form.Resources.ContainsKey("MainBackgroundColor") | Should -BeTrue
         $script:sync.Form.ThemeButton.Content | Should -Be ([string][char]0xF08C)
     }
+
+    It "applies the Neon Sunset theme with its gradient and palette icon" {
+        $script:testRoot = New-WinUtilPreferencesTestRoot
+        $global:winutildir = $script:testRoot
+        New-WinUtilPreferenceSync
+
+        Invoke-WinutilThemeChange -theme "NeonSunset"
+
+        $script:sync.preferences.theme | Should -Be "NeonSunset"
+        $script:sync.Form.Resources["MainBackgroundColor"].Color.ToString() | Should -Be "#FF1C1030"
+        $script:sync.Form.Resources["CMainGradientTopColor"].ToString() | Should -Be "#FF7A1F5C"
+        $script:sync.Form.Resources["CMainGradientBottomColor"].ToString() | Should -Be "#FF120A24"
+        $script:sync.Form.ThemeButton.Content | Should -Be ([string][char]0xE790)
+    }
 }
 
 Describe "Theme configuration" {
@@ -243,7 +257,7 @@ Describe "Theme configuration" {
         $themes = Get-Content -Path (Join-Path $script:repoRoot "config\themes.json") -Raw | ConvertFrom-Json
         $invalidEntries = [System.Collections.Generic.List[string]]::new()
 
-        foreach ($themeName in @("shared", "Light", "Dark")) {
+        foreach ($themeName in @("shared", "Light", "Dark", "NeonSunset")) {
             foreach ($property in $themes.$themeName.PSObject.Properties) {
                 if ($property.Name -like "*Color" -and [string]$property.Value -notmatch '^(#[0-9A-Fa-f]{6}|Transparent)$') {
                     $invalidEntries.Add("$themeName.$($property.Name) should be a hex color or Transparent")
