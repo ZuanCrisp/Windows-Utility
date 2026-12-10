@@ -2,8 +2,9 @@ name: Sync upstream WinUtil
 
 # Brings new ChrisTitusTech/winutil changes into this fork, keeps the Zu Techy branding, runs the
 # Pester suite on Windows and, when it passes, publishes the recompiled winutil.ps1 to master for
-# the irm install. Anything it cannot do safely (a conflict, leftover upstream branding, a failing
-# test) stops the publish and opens an issue instead.
+# the irm install. Lines both sides changed take upstream's version, then the fork's branding is
+# put back. A failing test leaves master unchanged and opens an issue; the next day's run tries
+# again. Upstream branding the sync cannot rebrand is published but reported in an issue.
 
 on:
   schedule:
@@ -11,6 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   issues: write
 
@@ -29,7 +31,16 @@ jobs:
       changed: ${{ steps.sync.outputs.changed }}
       code_changed: ${{ steps.sync.outputs.code_changed }}
       upstream_commit: ${{ steps.sync.outputs.upstream_commit }}
+      leftovers: ${{ steps.sync.outputs.leftovers }}
     steps:
+      # GitHub turns off scheduled workflows after 60 days without repository activity; enabling
+      # it again on every run keeps the daily sync alive when upstream is quiet.
+      - name: Keep the schedule enabled
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/upstream-sync.yaml/enable"
+
       - name: Checkout master
         uses: actions/checkout@v7
         with:
@@ -50,11 +61,18 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         env:
           UPSTREAM_COMMIT: ${{ steps.sync.outputs.upstream_commit }}
+          RESOLVED: ${{ steps.sync.outputs.resolved }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          resolved_note="No conflicts."
+          if [ -n "$RESOLVED" ]; then
+            resolved_note="Took upstream's side where both changed the same lines in: ${RESOLVED}"
+          fi
           git commit -m "Sync upstream ChrisTitusTech/winutil ${UPSTREAM_COMMIT:0:7}" \
-            -m "https://github.com/ChrisTitusTech/winutil/commit/${UPSTREAM_COMMIT}"
+            -m "https://github.com/ChrisTitusTech/winutil/commit/${UPSTREAM_COMMIT}" \
+            -m "$resolved_note"
+          echo "Synced upstream ${UPSTREAM_COMMIT}. ${resolved_note}" >> "$GITHUB_STEP_SUMMARY"
           git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
 
   test:
@@ -108,6 +126,12 @@ jobs:
           if (-not (Select-String -LiteralPath winutil.ps1 -SimpleMatch 'IsLocalCompile = "false"' -Quiet)) {
               throw 'winutil.ps1 was not compiled in release mode.'
           }
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/winutil.ps1", [ref]$null, [ref]$parseErrors)
+          if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Host $_ }
+              throw "winutil.ps1 has $($parseErrors.Count) parse error(s)."
+          }
 
       - name: Publish to master
         env:
@@ -123,6 +147,30 @@ jobs:
           git push origin HEAD:master
           git push origin --delete "${SYNC_BRANCH}"
 
+      - name: Report leftover upstream branding
+        if: needs.prepare.outputs.leftovers != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEFTOVERS: ${{ needs.prepare.outputs.leftovers }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Masih ada branding ChrisTitusTech"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          body="Update upstream sudah dipublikasikan ke master, tapi baris berikut masih menyebut ChrisTitusTech dan belum bisa diganti otomatis. Aplikasinya tetap jalan; ini hanya soal branding.
+
+          Run: ${RUN_URL}
+
+          \`\`\`
+          ${LEFTOVERS}
+          \`\`\`
+
+          Ganti baris itu ke versi Zu Techy, atau tambahkan URL-nya ke daftar \`\$replacements\` di tools/Invoke-WinUtilUpstreamSync.ps1 supaya sync berikutnya menggantinya sendiri."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
   report:
     needs: [prepare, test, publish]
     if: failure()
@@ -134,14 +182,19 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           UPSTREAM_COMMIT: ${{ needs.prepare.outputs.upstream_commit }}
         run: |
-          title="Upstream sync needs attention"
+          title="Sync upstream butuh dicek"
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
-          body="The automatic upstream sync stopped, so master and winutil.ps1 were not changed.
+          body="Sync otomatis dari ChrisTitusTech/winutil berhenti. \`master\` dan \`winutil.ps1\` TIDAK diubah, jadi \`irm\` tetap memakai versi terakhir yang lolos tes.
 
           Run: ${RUN_URL}
-          Upstream commit: ${UPSTREAM_COMMIT:-unknown}
+          Commit upstream: ${UPSTREAM_COMMIT:-tidak diketahui}
 
-          Open the run's log to see whether a file conflicted, upstream branding was left over, or a test failed."
+          Penyebabnya ada di log run di atas: biasanya tes Pester gagal, atau master berubah saat sync berjalan.
+
+          Yang bisa dilakukan:
+          1. Tidak melakukan apa-apa. Sync dicoba lagi tiap hari; kalau upstream memperbaiki tesnya, sync jalan lagi sendiri dan issue ini bisa ditutup.
+          2. Jalankan ulang lewat Actions > Sync upstream WinUtil > Run workflow.
+          3. Perbaiki secara manual mengikuti docs/content/dev/source-code-update.md, lalu isi .github/upstream-commit dengan commit upstream yang sudah digabung."
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
