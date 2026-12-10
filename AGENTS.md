@@ -185,6 +185,7 @@ Proceed without asking when:
 
 When the user corrects an agent approach, add or tighten one concrete rule here before ending the session. Keep this section short and prune rules that no longer matter.
 
+- `.github/workflows/upstream-sync.yaml` publishes upstream updates to `master` on its own. When syncing upstream by hand, set `.github/upstream-commit` to the synced upstream commit, and keep branding the sync script can check (no `christitus`/`Chris Titus` text in `functions/`, `scripts/`, `xaml/`, `pester/`, `lint/`, `Compile.ps1`).
 - Keep `winutil.ps1` generated-only: change source files and compile. When publishing, commit it compiled with `$env:GITHUB_ACTIONS = "true"; .\Compile.ps1` so `irm` from `master` gets the update. Compile it last, after running Pester (the sanity, headless and favicon tests recompile it in local mode), and check it contains `IsLocalCompile = "false"` before committing.
 - Keep WinUtil runtime logging in the existing timestamped `%LocalAppData%\winutil\logs\winutil_*.log` session file; do not create a separate root `winutil.log`.
 - Import Pester 5.8.0 before running tests so `Invoke-Pester -Output Detailed -CI` does not resolve to Windows' inbox Pester 3.4.0.
