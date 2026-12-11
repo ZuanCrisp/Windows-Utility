@@ -110,3 +110,7 @@ The generated `winutil.ps1` may appear locally after compile. Commit it only to 
 ## Release Artifact
 
 The published `winutil.ps1` is the copy on `master`, which `irm https://raw.githubusercontent.com/ZuanCrisp/Windows-Utility/master/winutil.ps1 | iex` downloads. Compile it with `GITHUB_ACTIONS=true` so debug logging and UI timing diagnostics stay off. A release should be considered valid only if the generated script came from the compile process, not from direct manual edits to `winutil.ps1`.
+
+## Upstream Sync
+
+`.github/workflows/upstream-sync.yaml` runs daily and on demand. It applies the ChrisTitusTech/winutil `main` changes made since the commit in `.github/upstream-commit` with `tools/Invoke-WinUtilUpstreamSync.ps1`, limited to the paths `Compile.ps1` and the tests consume, as a three-way patch so the fork's changes survive. Where both sides changed the same lines, upstream's side wins for those lines, and the fork's branding blocks (`scripts/start.ps1` header, `scripts/main.ps1` banner, About and Sponsors handlers, `Invoke-WinUtilSponsors`) and known endpoints are put back. The Pester suite then runs on Windows; only if it passes is `winutil.ps1` compiled in release mode, parse-checked and pushed to `master` with the synced sources. A failing test leaves `master` unchanged and opens an issue. Remaining `christitus` or `Chris Titus` text in `functions/`, `scripts/`, `xaml/`, `pester/`, `lint/` or `Compile.ps1` is published but reported in an issue. A manual upstream update must set `.github/upstream-commit` to the upstream commit it synced.

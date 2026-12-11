@@ -1,0 +1,202 @@
+name: Sync upstream WinUtil
+
+# Brings new ChrisTitusTech/winutil changes into this fork, keeps the Zu Techy branding, runs the
+# Pester suite on Windows and, when it passes, publishes the recompiled winutil.ps1 to master for
+# the irm install. Lines both sides changed take upstream's version, then the fork's branding is
+# put back. A failing test leaves master unchanged and opens an issue; the next day's run tries
+# again. Upstream branding the sync cannot rebrand is published but reported in an issue.
+
+on:
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  SYNC_BRANCH: automation/upstream-sync
+
+jobs:
+  prepare:
+    if: github.repository == 'ZuanCrisp/Windows-Utility'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      code_changed: ${{ steps.sync.outputs.code_changed }}
+      upstream_commit: ${{ steps.sync.outputs.upstream_commit }}
+      leftovers: ${{ steps.sync.outputs.leftovers }}
+    steps:
+      # GitHub turns off scheduled workflows after 60 days without repository activity; enabling
+      # it again on every run keeps the daily sync alive when upstream is quiet.
+      - name: Keep the schedule enabled
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/upstream-sync.yaml/enable"
+
+      - name: Checkout master
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/ChrisTitusTech/winutil.git
+          git fetch --no-tags upstream main
+
+      - name: Apply upstream changes and keep branding
+        id: sync
+        shell: pwsh
+        run: ./tools/Invoke-WinUtilUpstreamSync.ps1 -UpstreamRef upstream/main
+
+      - name: Push the sync branch
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          UPSTREAM_COMMIT: ${{ steps.sync.outputs.upstream_commit }}
+          RESOLVED: ${{ steps.sync.outputs.resolved }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          resolved_note="No conflicts."
+          if [ -n "$RESOLVED" ]; then
+            resolved_note="Took upstream's side where both changed the same lines in: ${RESOLVED}"
+          fi
+          git commit -m "Sync upstream ChrisTitusTech/winutil ${UPSTREAM_COMMIT:0:7}" \
+            -m "https://github.com/ChrisTitusTech/winutil/commit/${UPSTREAM_COMMIT}" \
+            -m "$resolved_note"
+          echo "Synced upstream ${UPSTREAM_COMMIT}. ${resolved_note}" >> "$GITHUB_STEP_SUMMARY"
+          git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
+
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.code_changed == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout the sync branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SYNC_BRANCH }}
+
+      - name: Install Pester
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
+          Install-Module -Name Pester -RequiredVersion 5.8.0 -Force -SkipPublisherCheck -AllowClobber
+          Import-Module Pester -RequiredVersion 5.8.0 -Force
+
+      - name: Run Pester tests
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+        run: |
+          Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
+          Import-Module Pester -RequiredVersion 5.8.0 -Force
+          Invoke-Pester -Path 'pester/*.Tests.ps1' -Output Detailed -CI
+
+  publish:
+    needs: [prepare, test]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.changed == 'true' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the sync branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SYNC_BRANCH }}
+          fetch-depth: 0
+
+      # Compiled last, after the tests, in release mode (GITHUB_ACTIONS is true here), so the
+      # published script has debug logging off.
+      - name: Compile winutil.ps1
+        if: needs.prepare.outputs.code_changed == 'true'
+        shell: pwsh
+        run: |
+          ./Compile.ps1
+          if (-not (Select-String -LiteralPath winutil.ps1 -SimpleMatch 'IsLocalCompile = "false"' -Quiet)) {
+              throw 'winutil.ps1 was not compiled in release mode.'
+          }
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/winutil.ps1", [ref]$null, [ref]$parseErrors)
+          if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Host $_ }
+              throw "winutil.ps1 has $($parseErrors.Count) parse error(s)."
+          }
+
+      - name: Publish to master
+        env:
+          CODE_CHANGED: ${{ needs.prepare.outputs.code_changed }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$CODE_CHANGED" = "true" ] && ! git diff --quiet -- winutil.ps1; then
+            git add winutil.ps1
+            git commit -m "Publish compiled winutil.ps1"
+          fi
+          # Not forced: if master moved since the sync started, the next run redoes it on top.
+          git push origin HEAD:master
+          git push origin --delete "${SYNC_BRANCH}"
+
+      - name: Report leftover upstream branding
+        if: needs.prepare.outputs.leftovers != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEFTOVERS: ${{ needs.prepare.outputs.leftovers }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Masih ada branding ChrisTitusTech"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          body="Update upstream sudah dipublikasikan ke master, tapi baris berikut masih menyebut ChrisTitusTech dan belum bisa diganti otomatis. Aplikasinya tetap jalan; ini hanya soal branding.
+
+          Run: ${RUN_URL}
+
+          \`\`\`
+          ${LEFTOVERS}
+          \`\`\`
+
+          Ganti baris itu ke versi Zu Techy, atau tambahkan URL-nya ke daftar \`\$replacements\` di tools/Invoke-WinUtilUpstreamSync.ps1 supaya sync berikutnya menggantinya sendiri."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+  report:
+    needs: [prepare, test, publish]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPSTREAM_COMMIT: ${{ needs.prepare.outputs.upstream_commit }}
+        run: |
+          title="Sync upstream butuh dicek"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          body="Sync otomatis dari ChrisTitusTech/winutil berhenti. \`master\` dan \`winutil.ps1\` TIDAK diubah, jadi \`irm\` tetap memakai versi terakhir yang lolos tes.
+
+          Run: ${RUN_URL}
+          Commit upstream: ${UPSTREAM_COMMIT:-tidak diketahui}
+
+          Penyebabnya ada di log run di atas: biasanya tes Pester gagal, atau master berubah saat sync berjalan.
+
+          Yang bisa dilakukan:
+          1. Tidak melakukan apa-apa. Sync dicoba lagi tiap hari; kalau upstream memperbaiki tesnya, sync jalan lagi sendiri dan issue ini bisa ditutup.
+          2. Jalankan ulang lewat Actions > Sync upstream WinUtil > Run workflow.
+          3. Perbaiki secara manual mengikuti docs/content/dev/source-code-update.md, lalu isi .github/upstream-commit dengan commit upstream yang sudah digabung."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

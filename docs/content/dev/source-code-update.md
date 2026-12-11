@@ -4,6 +4,10 @@ weight: 2
 toc: true
 ---
 
+## Sinkronisasi otomatis
+
+Workflow `.github/workflows/upstream-sync.yaml` mengambil perubahan baru dari `main` ChrisTitusTech/winutil setiap hari, atau saat dijalankan manual lewat **Actions → Sync upstream WinUtil → Run workflow**. Workflow menerapkan perubahan sejak commit di `.github/upstream-commit` dengan `tools/Invoke-WinUtilUpstreamSync.ps1`. Bila upstream dan fork mengubah baris yang sama, versi upstream dipakai untuk baris itu, lalu blok branding fork (header, banner, About, Sponsors) dan URL fork dipasang kembali. Tes Pester dijalankan di Windows, lalu `winutil.ps1` di-compile mode rilis dan didorong ke `master`. Jika tes gagal, `master` tidak diubah dan workflow membuka issue **Sync upstream butuh dicek**; sync dicoba lagi keesokan harinya. Teks ChrisTitusTech yang belum bisa diganti otomatis tetap dipublikasikan dan dilaporkan di issue **Masih ada branding ChrisTitusTech**. Alur manual di bawah dipakai untuk menyelesaikan kasus seperti itu; setelahnya isi `.github/upstream-commit` dengan commit upstream yang sudah digabung.
+
 ## Pemicu
 
 Pesan **`source code update`** di chat agent pada workspace ini menjalankan alur berikut. Ini mencakup membaca source, menggabungkan perubahan yang diperlukan ke proyek utama, dan memverifikasi hasil. Pengguna cukup menyediakan folder source yang sudah diekstrak; path tambahan bersifat opsional bila folder berada di root proyek.
