@@ -3,7 +3,7 @@
     Author         : Zu Techy @ZuanCrisp
     Runspace Author: @DeveloperDurp
     GitHub         : https://github.com/ZuanCrisp
-    Version        : 26.12.12
+    Version        : 26.12.14
 #>
 
 param (
@@ -224,7 +224,7 @@ if (!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 
 # Variable to sync between runspaces
 $sync = [Hashtable]::Synchronized(@{})
-$sync.version = "26.12.12"
+$sync.version = "26.12.14"
 $sync.IsLocalCompile = "false" -eq "true"
 $sync.configs = @{}
 $sync.Buttons = [System.Collections.Generic.List[PSObject]]::new()
@@ -8310,11 +8310,11 @@ function Start-WinUtilJob {
             $newWarnings = $global:WinUtilJobWarningCount
             if ($newErrors -gt 0) {
                 Write-WinUtilLog -Level "WARN" -Component $JobName -Message "$JobName job finished in $($jobClock.ElapsedMilliseconds) ms with $newErrors error(s)."
-                Write-WinUtilJobBanner -Message "$JobLabel finished with $newErrors error(s), see the log" -Level "ERROR"
+                Write-WinUtilJobBanner -Message "$JobLabel finished with $newErrors error(s)" -Level "ERROR"
                 Step-WinUtilJob -Status "$JobName finished with $newErrors error(s)" -Percent 100 -State "Paused" -Overlay "warning"
             } elseif ($newWarnings -gt 0) {
                 Write-WinUtilLog -Level "WARN" -Component $JobName -Message "$JobName job finished in $($jobClock.ElapsedMilliseconds) ms with $newWarnings warning(s)."
-                Write-WinUtilJobBanner -Message "$JobLabel finished with $newWarnings warning(s), see the log"
+                Write-WinUtilJobBanner -Message "$JobLabel finished with $newWarnings warning(s)" -Level "WARN"
                 Step-WinUtilJob -Status "$JobName finished with $newWarnings warning(s)" -Percent 100 -State "Paused" -Overlay "warning"
             } else {
                 Write-WinUtilLog -Component $JobName -Message "$JobName job finished in $($jobClock.ElapsedMilliseconds) ms."
@@ -10213,13 +10213,13 @@ function Write-WinUtilJobBanner {
             The line to box, for example "Installing apps".
 
         .PARAMETER Level
-            INFO for a normal banner, ERROR to colour it as a failure.
+            INFO for a normal banner. WARN and ERROR also show the open session log, when available.
     #>
     param(
         [Parameter(Mandatory)]
         [string]$Message,
 
-        [ValidateSet("INFO", "ERROR")]
+        [ValidateSet("INFO", "WARN", "ERROR")]
         [string]$Level = "INFO"
     )
 
@@ -10252,6 +10252,9 @@ function Write-WinUtilJobBanner {
         Write-WinUtilHost ("-- {0}$(' ' * ($longest - $line.Length)) --" -f $line) -ForegroundColor $colour
     }
     Write-WinUtilHost $border -ForegroundColor $colour
+    if ($Level -ne "INFO" -and $sync.LogWriterPath) {
+        Write-WinUtilHost "Session log: $($sync.LogWriterPath)"
+    }
 }
 
 function Write-WinUtilLog {
@@ -13699,7 +13702,7 @@ $sync.configs.applications = @'
     "choco": "na",
     "content": "BlurAutoClicker",
     "description": "An Auto-clicker with a few advanced features and generally better performance than popular alternatives.",
-    "link": "https://blur009.vercel.app/projects/blur-autoclicker/",
+    "link": "https://autoclicker.blur009.com/",
     "winget": "Blur009.BlurAutoClicker",
     "foss": true
   },
@@ -14707,7 +14710,7 @@ $sync.configs.applications = @'
     "content": "OpenCode",
     "description": "OpenCode is an open-source AI coding agent built for the terminal. It is provider-agnostic and supports local and hosted AI models.",
     "link": "https://opencode.ai/",
-    "winget": "SST.opencode",
+    "winget": "Anomaly.OpenCode",
     "foss": true
   },
   "WPFInstallopenrgb": {
@@ -15068,7 +15071,7 @@ $sync.configs.applications = @'
     "description": "Shell is an expanded context menu tool that adds extra functionality and customization options to the Windows context menu.",
     "link": "https://nilesoft.org/",
     "winget": "Nilesoft.Shell",
-    "foss": false
+    "foss": true
   },
   "WPFInstallsysteminformer": {
     "category": "Pro Tools",
@@ -15193,7 +15196,8 @@ $sync.configs.applications = @'
     "content": "SyncTrayzor",
     "description": "SyncTrayzor is a Windows tray utility that bundles and wraps Syncthing, making it behave like a native application to easily manage and monitor file synchronization.",
     "link": "https://github.com/GermanCoding/SyncTrayzor",
-    "winget": "GermanCoding.SyncTrayzor"
+    "winget": "GermanCoding.SyncTrayzor",
+    "foss": true
   },
   "WPFInstallsyncthing": {
     "category": "Selfhosted Tools",
@@ -15491,6 +15495,15 @@ $sync.configs.applications = @'
     "link": "https://www.whatsapp.com/download",
     "winget": "msstore:9NKSQGP7F2NH",
     "foss": false
+  },
+  "WPFInstallwindirstat": {
+    "category": "Utilities",
+    "choco": "windirstat",
+    "content": "WinDirStat",
+    "description": "WinDirStat is a disk usage statistics viewer and cleanup tool for Windows.",
+    "link": "https://windirstat.net/",
+    "winget": "WinDirStat.WinDirStat",
+    "foss": true
   },
   "WPFInstallwingetui": {
     "category": "Utilities",
@@ -17880,10 +17893,10 @@ $sync.configs.tweaks = @'
     "category": "Essential Tweaks",
     "panel": "1",
     "InvokeScript": [
-      "\r\n      # Previously detected folders\r\n      $bags = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\"\r\n\r\n      # Folder types lookup table\r\n      $bagMRU = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\"\r\n\r\n      # Flush Explorer view database. Explorer creates these keys only after a folder\r\n      # view has been saved, so skip them when missing or already removed\r\n      if (Test-Path $bags) {\r\n        Remove-Item -Path $bags -Recurse -Force\r\n        Write-Host \"Removed $bags\"\r\n      }\r\n\r\n      if (Test-Path $bagMRU) {\r\n        Remove-Item -Path $bagMRU -Recurse -Force\r\n        Write-Host \"Removed $bagMRU\"\r\n      }\r\n\r\n      # Every folder\r\n      $allFolders = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\\AllFolders\\Shell\"\r\n\r\n      if (!(Test-Path $allFolders)) {\r\n        New-Item -Path $allFolders -Force\r\n        Write-Host \"Created $allFolders\"\r\n      }\r\n\r\n      # Generic view\r\n      New-ItemProperty -Path $allFolders -Name \"FolderType\" -Value \"NotSpecified\" -PropertyType String -Force\r\n      Write-Host \"Set FolderType to NotSpecified\"\r\n\r\n      Write-Host Please sign out and back in, or restart your computer to apply the changes!\r\n      "
+      "\r\n      # Previously detected folders\r\n      $bags = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\"\r\n\r\n      # Folder types lookup table\r\n      $bagMRU = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\"\r\n\r\n      # Save current folder views so undo can put them back\r\n      $backup = \"$Env:LocalAppData\\winutil\\FolderViews\"\r\n      $hasBackup = Test-Path -LiteralPath \"$backup\\Saved\"\r\n      if (!$hasBackup -and ((Test-Path -LiteralPath \"$backup\\Bags.reg\") -or (Test-Path -LiteralPath \"$backup\\BagMRU.reg\"))) {\r\n        Write-Warning \"The folder view backup in $backup is incomplete, leaving folder views untouched\"\r\n        return\r\n      }\r\n      if (!$hasBackup) {\r\n        New-Item -Path $backup -ItemType Directory -Force -ErrorAction Stop | Out-Null\r\n        $saved = $true\r\n        if (Test-Path $bags) {\r\n          reg export \"HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\" \"$backup\\Bags.reg\" /y | Out-Null\r\n          $saved = $LASTEXITCODE -eq 0\r\n        }\r\n        if ($saved -and (Test-Path $bagMRU)) {\r\n          reg export \"HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\" \"$backup\\BagMRU.reg\" /y | Out-Null\r\n          $saved = $LASTEXITCODE -eq 0\r\n        }\r\n        if (!$saved) {\r\n          Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue\r\n          Write-Warning \"Could not back up folder views, leaving them untouched\"\r\n          return\r\n        }\r\n        # Also record an originally empty view database, and keep the first snapshot for retries\r\n        Set-Content -LiteralPath \"$backup\\Saved\" -Value 'Original folder views saved' -ErrorAction Stop\r\n        Write-Host \"Saved folder views to $backup\"\r\n      }\r\n\r\n      # Flush Explorer view database. Explorer creates these keys only after a folder\r\n      # view has been saved, so skip them when missing or already removed\r\n      if (Test-Path $bags) {\r\n        Remove-Item -Path $bags -Recurse -Force\r\n        Write-Host \"Removed $bags\"\r\n      }\r\n\r\n      if (Test-Path $bagMRU) {\r\n        Remove-Item -Path $bagMRU -Recurse -Force\r\n        Write-Host \"Removed $bagMRU\"\r\n      }\r\n\r\n      # Every folder\r\n      $allFolders = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\\AllFolders\\Shell\"\r\n\r\n      if (!(Test-Path $allFolders)) {\r\n        New-Item -Path $allFolders -Force\r\n        Write-Host \"Created $allFolders\"\r\n      }\r\n\r\n      # Generic view\r\n      New-ItemProperty -Path $allFolders -Name \"FolderType\" -Value \"NotSpecified\" -PropertyType String -Force\r\n      Write-Host \"Set FolderType to NotSpecified\"\r\n\r\n      Write-Host Please sign out and back in, or restart your computer to apply the changes!\r\n      "
     ],
     "UndoScript": [
-      "\r\n      # Previously detected folders\r\n      $bags = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\"\r\n\r\n      # Folder types lookup table\r\n      $bagMRU = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\"\r\n\r\n      # Flush Explorer view database. Explorer creates these keys only after a folder\r\n      # view has been saved, so skip them when missing or already removed\r\n      if (Test-Path $bags) {\r\n        Remove-Item -Path $bags -Recurse -Force\r\n        Write-Host \"Removed $bags\"\r\n      }\r\n\r\n      if (Test-Path $bagMRU) {\r\n        Remove-Item -Path $bagMRU -Recurse -Force\r\n        Write-Host \"Removed $bagMRU\"\r\n      }\r\n\r\n      Write-Host Please sign out and back in, or restart your computer to apply the changes!\r\n      "
+      "\r\n      # Previously detected folders\r\n      $bags = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags\"\r\n\r\n      # Folder types lookup table\r\n      $bagMRU = \"HKCU:\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU\"\r\n\r\n      # Read the saved folder views once and check them before removing anything.\r\n      # The checked copy is what gets imported, so the file can't be swapped in between\r\n      $backup = \"$Env:LocalAppData\\winutil\\FolderViews\"\r\n      if (!(Test-Path -LiteralPath \"$backup\\Saved\") -and ((Test-Path -LiteralPath \"$backup\\Bags.reg\") -or (Test-Path -LiteralPath \"$backup\\BagMRU.reg\"))) {\r\n        Write-Warning \"The folder view backup in $backup is incomplete, leaving folder views untouched\"\r\n        return\r\n      }\r\n      $allowedKey = '^\\[HKEY_CURRENT_USER\\\\Software\\\\Classes\\\\Local Settings\\\\Software\\\\Microsoft\\\\Windows\\\\Shell\\\\(?:Bags|BagMRU)(?:\\\\[^\\]]*)?\\]\\s*$'\r\n      $saved = @()\r\n      foreach ($f in \"$backup\\Bags.reg\", \"$backup\\BagMRU.reg\") {\r\n        if (Test-Path -LiteralPath $f) {\r\n          $text = Get-Content -LiteralPath $f -Raw -ErrorAction Stop\r\n          if ($text -split \"`r?`n\" | Where-Object { $_.TrimStart().StartsWith(\"[\") -and $_.TrimStart() -notmatch $allowedKey }) {\r\n            Write-Warning \"Backup in $backup has unexpected keys, leaving folder views untouched\"\r\n            return\r\n          }\r\n          $saved += $text\r\n        }\r\n      }\r\n\r\n      # Flush Explorer view database. Explorer creates these keys only after a folder\r\n      # view has been saved, so skip them when missing or already removed\r\n      if (Test-Path $bags) {\r\n        Remove-Item -Path $bags -Recurse -Force\r\n        Write-Host \"Removed $bags\"\r\n      }\r\n\r\n      if (Test-Path $bagMRU) {\r\n        Remove-Item -Path $bagMRU -Recurse -Force\r\n        Write-Host \"Removed $bagMRU\"\r\n      }\r\n\r\n      # Put back the folder views saved when the tweak was applied\r\n      if ($saved.Count -gt 0) {\r\n        $restored = $true\r\n        foreach ($text in $saved) {\r\n          # Only the admin that creates a file in Windows\\Temp can change it\r\n          $tmp = \"$Env:SystemRoot\\Temp\\winutil-$([guid]::NewGuid()).reg\"\r\n          Set-Content -LiteralPath $tmp -Value $text -Encoding Unicode -ErrorAction Stop\r\n          reg import $tmp 2>&1 | Out-Null\r\n          $restored = $restored -and $LASTEXITCODE -eq 0\r\n          Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue\r\n        }\r\n        if ($restored) {\r\n          Write-Host \"Restored folder views from $backup\"\r\n        } else {\r\n          Write-Warning \"Could not fully restore folder views, the backup is still in $backup\"\r\n        }\r\n      } else {\r\n        Write-Host \"No saved folder views found, Explorer will use default views\"\r\n      }\r\n\r\n      Write-Host Please sign out and back in, or restart your computer to apply the changes!\r\n      "
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/essential-tweaks/disableexplorerautodiscovery"
   },
@@ -18736,6 +18749,7 @@ $sync.configs.icons = @'
   "vscodium": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEUpYqQeTXMwZaQUJ24hfvJYl+IycLk1d8k5rP9NcKtVqqo4eccPHTJCd7ZPis87gNVWl+JRZet0dHRemNxCfcVDer09gtWq//8SnbA/P7//AP9V//+qqv9Gf8AtfuEycr1UhLsAAABTluVIitoze9I7gdZSkt1lpfAA//8AAP9DjOT///85huNNh85Vqv9ineRMiNEtZ65Ki9ctV41doPAAf38zeMp/f/9Ohshak9dVVap///9/v/85crZXktkxaq+MxZc4AAAAQHRSTlMQGVELBtOWowQjA2kRW1eNEQQClVOTzQMFBAEDA5j/wGoA/Pv6/Pv+AQH9Af6QA/uwcM8x/gLPAnOyAwIEbIkyx1nbVQAAA31JREFUeNqtlul24jgQRiUv7JCk0+l9lpIlrxiMDWYJhPd/q6kq2RC6nZ7MOaMfHGzqqrZPJQR0rw/HUfcPAv7j6gY+wHSfAyTt42Hze2ABu2UUFRDTQ7Kgz0MHsImbL7jxPlJhtEOzmF5Kx+3w8BngeHnYR6FSSgJmXhV+EKgdbH/xgLs8229bmK3Rfp3D0c3xSxiooILNDZDAo+/PWvYZ9ipEH0NZqMCuVWPaACP424+i6BEymw4IFapwnf+xJmMVqFKC+xoYwmO0XC6jF+CaYH3yNRJKsXnplxXENzl8gV20jJjgPEbJEEMPwyAIg7xqSneb9GRPLlQ0A8/mnROA6TrcmfjnsuIGL0iopS8Tj9+fMSSMp4DPh05pYEp5pLhdz7ZQvsJ41Cl7fktLGfVXUT1YC/GJM/7IvBgMNr8AI7gnF0o0McoGWADEnR6+ZW65xnZVbcWxoNZDBtXd2LXYa7VSTAg4my/3xyP+8ETACbaj5GxU+kkmLRAvFoktVEEeHIv/AEpC9SAbwF1q9NxhNYkmQPyQFAQCE/djnj9OARwLwHfop8YYqyaBgQz3ueRjMyM5hCUpW6kZjBFIESAPWreAC0NUnS/Ay+CJARYQdWx2BeYINCEd29N1D27IagiDBrh66N8APlYfRXdvJU32FFF65qQRyDIL2IYKwf1loGAAzf3iaYX6r1METpjbpDZa6wuQWyBD8bA8y509EhIDM+kYBvEZ7U3PZRkLHEGoh3WBp93un2OfvdH2K6zQ3pgzyn2FEWEbrKoSqCjkcAg7ti8n4CVc5BLt03rigdC0HCGaTg99crGDFwam8EDvPXCoWekdeq51s/rYX2rcLqLji0BADmLafzOATwQY52FlWns9X1HOC+DjqwqaKMq3c+No1WD0X/pqr3UNnqBoi+uEKCF7IGTM9sxc158rOAias4JcNAOLtVrZ/c3N9lr3OAcipiq8EL3Tqc8Ftfbzua77K0dKeakSzZRpOxFZF+klGmP6Y9kxBAQ44RW5Rm9qijATYpP8dKa3IHM/UOo1QXKYoFZl55ihykzzEs+9aRNAe4CH5M07jqewd0KJtvZ9GCS/uxRdQTeQ65h5U30Jyb/doskBL6bq4iB+17Xr8fli4bwPEPG4BbbvAmR21nOcW/r8TgDXuVfXvaor5W7A46PemcEbHrzYYv/Lv5l/ABU6LHRDsjFSAAAAAElFTkSuQmCC",
   "waterfox": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEXV2+BwkqhUV1obIiucoaVVcIZdYmWsrK0uVZEiOl0nJzSqzN+Or8NPXWtudJw8SlsgKDMAeXlMWmcREnCQnKXa2ts4SmArMzwA//9yjpQrOUyVpbIAAP+0//+fjXEpNUXloaH//wA8TFra2tq+wL+/v/9mMzNveoF3pMAAAAAWJDYQGioXKUWQp7d1lamUtsqGmqu0xdEmOEtvhpmqucVQZXgtSWsyRVc5VXFGWWnL1NtVdo8cMlR+f3////8FDBZGCm4UAAAAQHRSTlP0/Rr06PzxEf/yEP/2UA5VqwKeCVqdmWQBHqKkAQMKdQQB0Af/BAVH/wD+/f7+/v///v7+/v7+/f39/f7+AwL9PQxKKwAABClJREFUeNqVlgt3ojoQxxMgUNRqW7t9bffu4z4DJJCEAAHF7/+tdiZgu9bennv/7dEjzi/zyGQi4R9qf/aE8P+pj4HgcvHfgHEc/fu37m4NUT3v/x24Dn51EHTN5k0ep8B+DS9/rdePQZLswXDTpE/jA7+8eaVOgASjvmOqJz2J3I+74C7dtcHDmOo1vz4H4FFw88OxmpBe2Rald0Wx5RvdbnhwBnzh/JawblB9r+RQCevcbgfAU9B27f319i2w54tICcoErG+GoawGmzagVDet1fd88QbY81tWCTYMAEgjARnS5gLUgL0Nw+CYBDmm+7cSbhiMlEJIKkFdeuGBNG1cnmeb2ccEjDwQqlZoSSkVQlAqu4sJgDSK3BMPL8B+TFZKkR7NRYmigzfWOgPzLEelwauHPf8M6/d9DfGguYgbH0yhQw32WR6Ch+zOl5b4gG7ruq4gFOntlQt3TYolzTL49wB4SoPtC7CqVS2GqqY+nqU57PwWZLCuD8cD2SXmDcCf6EAyAxlPDtTShrh0fhRGBLl85VsPjPxz7To2UElnQEFQBy9vj28IXH2/RiDhj4Jph4AUK4xILZckiuMW/sJDiILQEPjN57CGPS468ACbRlc+iVIRQqgUlVKRjQ3THsjCqUp7ful0gyFhTDMB/SdlWRrLOusKX6si0wEUFqt00wJgfUwzoYgitVRLUxyV50V+DjBEVqt/SoIyzrY7PRcYKvwC/I4nxSdhsesoVd6e1N0Odw17I3MGqzsDo82c62wnS0uRqL1535MaOrDVYaazWAjtgdEDcaa1MU6VDlqVyn4WIUpVbBCmslZU7pBffZtb40YXuhRmWTrG6CBfzaEjhaih26uqsgBM3frANy5zy1IsS2s7OHI9RoTbrbAlpTeXCNxPvfTIL6Wzy2oFTmzHrFCzalTFhGAGwzrkmLPfuMeokqWBja2gpToDgczWdRQJK4RpoRb2EB4PEDRfZYTF3mg6KG99VATRC4fxOwNJ3/vxBwA0k2GDbhprWiTMtLY3F6IzkAbLXHb1OjVGTpsGNrTtdAtAZwfra4PlAc/CsDY/hMH++QhA+8FMhA6AQ9xM6ioxVbOicavxKC34L0OAL3CIFgW8tO0RqLwkNQ6aO1ycTu8knQHYcz+E7WQPjVIZnWVwdE5G5TP/upu6GACvdrIGc5f5Jjr1ADui8ZRA209E0Urft9Ti4AiDsxtoOz75AYRfg3TmpKHUUIvmVwEP3gLwyJvjDPWE8ZItfI7fvUW3/D6f5pAHrUR7cBC2UU8+Je9citf8BucVzjgEKNjDNHMx7LhHxrNLcSTRPLxgbg2GsSHMYxQQhCQv1+gRGHnyiVQWDmQYtrGLZ4H1H3ClJnx879oFhEReR2Nc3Kfw/Z2LffzgN8f4/i+BMRkT1P4o/PBlTE6W+gnX/FpO3+KG7wAAAABJRU5ErkJggg==",
   "whatsapp": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEUcqlIerV4UXyQfuloK6Fghx2ASoCpq/2oAKyYizmMAAP8SYU4ZiD4//z9VqlUA/6oAAAAl1mcn4m0jzWIAf38A/wAk1GYCqVQA/34jymEjy2IA//8Uezocp1EAfwAQejkalkgetFc6/3Uhw10Zk0dV/6oLaDEguFg8vn0jyWExymUKWC0hw15///8DOA8hwl0YikMgu1odqVEUgz4/vz8hu1kViEMAvz8es1b///8HKBEk0mQUfUUUiEUhw10jwl01oJtFAAAAQHRSTlNhGROsDGgIAgmIAQVFBAMDAPr+9AIB0gQCsM4BKUwCE1GLBKovAwxvBJQGEMwCCm5IlSw0BE0uBHEBFbIVGItHqRz83wAAA69JREFUeNp9Vol24jAMDFfbvWXnwknIQbhaKLT0ovf//9WOlKOBZNfvtS/YHksajWRb1DEc/346XfmO27Fmnfx2/fDotx//H3CFv0WUZsbzTGZFi3LqXwAXp/eyQNXDzh7W8PAfAHdMtDNKK9uu9iutgx1R6HQBMDmrDrc3g8GmgnkThNIGYH9WrJs0Obsg2p4lN7nHZpR5p/EpYEyJgTPaG70cxbgrZmc0PAbElHgaZ30kRPe1x/ET/h3EyGNlwyr96fH+AN5exac8RwGWvAohgO+ri5z3RzQ+zZNwZxjRmzs1ICSLo10zGXFLD87z9lXbekANwCPTE9ETB3+cJzFCxHxPxClLGDKIa8L7u4dDEQDBxXkBuKeJUvqW8eEWIjp8kU416UuEsaSpAOZ0qZXqhT5OyvHl0XXLxO81nAoSsXBGMxi4BK7PpsTZ3iliSkssWGDFgrkHHDtznzD7DV9Km7YJCtee0lkZdMZuwO9r8Q1j345iRTl8WghgjczfYqYC2HrUUGc5+i6nKhHAGzhNmf3apavnDm4jbPtJseXKV8TZmRdBw7DTAXiXqMeWQzcAJCXdnFHTjoDHGTzPyAcgLZwTDaQFrfcdgCTgUJ9KwFulmlsW5pZKBTY70w/hZmiFcKmyQM7cD8CSaRRx7Z4PwAAuFUE/lmeO6U4ViKlDfyidUY19w7kgE7QmEn5JjM8e2jrYc65AWt6rnL0ryATgx4aZmdcupFLEH33WGD5eH+iZD+KeIpkO6aAhjbAqTp+DQgtTr0WL0ps+1q7J4xAY4Iv4LPpVRTdE2cvZ5TBbnMJFqZewb6HDgBnMnn+v+SCIWVcQvYNm5vShWZQsb5GQXVZsXcT728pA3nNwB+yBzFn2ADhO3yuk2ywYWqQoV48bKzMx0KUCuB7OwYCt3o+rWO6Vl8LeSko6l3bJgDm6htq0ewUzfe0wC6Li96++9OIxA2FbcNLVepyQqi0xQDKKKhvy9TZ2Wx1G2iLq2a9665Qr02bV0GJ90o1XSPKO9+f98ihxCfV9ifvn09oEEpPPrrixjzqnieGyzRs3kE97pCgfGVvzktltGxYejOR8+dVxuS99atUc3mt2E2HcWAZkFJdc2LAQUqZFBZCg5+mmiopZ6Pb86BZdQEpa22aUguBRwIfyxcs43LqXfTpqChZXhtocPoUlrpbhclDZyA+foC05fgmElKYio+cpVmJ5KCRJdHcXRdIZpk7n0yH0na7XSdh6mzAg7uhzLkb3bfQXlHmyLOuIlrIAAAAASUVORK5CYII=",
+  "windirstat": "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",
   "wingetui": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEVk2OAamq4kWmonzttdnq0Rp6kjV2cjboL///9Wrq4fT13Tzs0ErsCkxMchVmWBucEbZ5cwuuEqrLeSsbkVJ04VLy9qampq2NxgxMR1ucO/v79x191tJEhdu700ytksr7sAAADMzMwmV2Y20+EDjKU0jaImZncExdAld4sxhpoFucdo6vB18/cabIFH2+ZW4+3Z0dC9w8UHla000d4YZnoccYY///83fn4AVVUmV2aF+vs20uAA//8/P39///8Af3+Lj1qOAAAAQHRSTlPa+gvv/wbV/gIEadf/557/BhJp/wYYAp1t/wQtB2K4hAD+/v78/vv7/vr+/v7+/v7//v788f8EBQXD/MMBBAMG8c9JeAAAAhBJREFUeNrN1tt2ojAUgGECKIpFa8/tnBJUCFTKoaUwDHXe/60mCQESDpXezX9TXWt/7mRxURTYlH/UZU8L0lP2kfHydkqpP5Tw08ouKOGtuf5dZ61IVvV5Pp+vzdtGNBtMu81BEQk59CPPlDfcSfO2HSNSXHMaNuGpBTlU7TPAwCrMG1DC9Tng4HV1DX6H+Xkwz4U7qOeB4aj/D7AHwM1XN+RvrMAwDExjAHnYa8JOBwSkNE3ZOPYqcPAObbgLGMESoL/cAIBv+qCzQZw/AK+/oT0SmgpwBwh3OHjZ4Aa2hQNyacEMAhx413oqHEm/1r1xEOAAxxHS02aDjsjXcWCweYR0jCK2gc4T4Q0CciI+T0bo3yjWmYtiAAC9jgj+gj0NREiq+hppvusTcimCfcKE3hFsXnFJmj8IhoTiu0yA70OgJyLF58Af3NAVdJ4DdzYMJMHmuRgF+8eonb+YAJJkw0VkVfNcjINks6LzKwtc+GMbwF6I79iQJywSEVwmUgA8xpYinceXwUzbaa9NO9ILKQzDZ9qR9OK6WxmwsabufFGE/mwCCGtAxKv6tQ3F83LqhlqI4G4CUARQwl+a1gPSmY7FPVw0YAm3u08uUa34BpftkU7wigrhSUgrCCkeqgX1P8WSCiEtZCnHuh/1q0D76qBe/dT+tClC9w8Z//3pLyeL3tsMeRjb924n3rKd+gdlFkByVMPLtgAAAABJRU5ErkJggg==",
   "winrar": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEUAAwEQXyKWHSOoUhcoLmppGhgxM49XWtffmijVLVQYkjXLbRsfs0cHMhLidJni5eruXIdUVLEWLRP68E6cnKL/f38HYxRmCxoRFV9aJwppWmJvUyL/+QXFITv/1FXhqkqaamDcVGK/f3/7ykj55DMhJV0OXCMAamrgua6ih2ijC1NIOF52h5Hkw7pfozI5PKMlwEteDRglKWyWncSgFh6uKkwhIZMA/wCilyOZGCx3gcal40S4xdIAAP/JJENVVarSg6ulAAAAQHRSTlMA/f7//v39/f78/v/9drL////+/P8EDhITr//+Af4G+/XyBID/YJQC//8M/////2H+YaD/ClgOAf+L////AYoDzTspRQAAAm5JREFUeNrlk9lW2zAQQEeSt8Smrh1nqY3JQghNSSgEaClQ+P+/6mi0WHLgpS996D0+cY5mrjQayQD/gjMFnJ1+lDFejeVDwMqNrGBsWK0+XOEczhH5fp/pJ5/5yLLwI1r49tmHhDn9LpZeZKmEh+VgOVoOLEkynycKPvCZyvnhYTCYrx0hTQyCt75wT8IrTrruIrwTUs7btr8CwGuLObzlBk/oaFveqpJ+YY4bEipZEobcQwr3UhDCGbUrSMFXpDCFWx5yIQMUxf+pmj4VItTIZPnbE0xJadoTuCug4teJ9clcwq1I/tVXI/QRHWXpRW6VMIuCAB+LSKgc6lLgcQG/AZ9ZHBdVERuKrWxQGCa496uoG5fMcP5L+B7H1aiyg3d0kQSdxvbJy49/UEkk2JmediKxJ1dXx8IbClCti1gpRbETqe1SXRVRQajwjAQoom2CgQjBV6WTsb+8vsN+aIoY+yN7BIcoWiRXdvxFnQCmo/AimxNZlHCBgjCjQZGTsKvlBaty3VBfCKJa6JOIgiqnPeQLT9BBc3AomJJcIUWhtgt0AkQud7ncdZPXTdPUOQk2dtDCwV23yolKv6H0rsalzJ8MXTLM3O+/InvUtozQMZr+J0yyDJ4hM7CG2+tZUqqJ3GQ0P8BN9ry+tkKmjw0/q5DmzjphQpcPsiGgYIvqvh/hlCPFoRI2WNza2YVzl0rm7YGECWwYe0zYkBlEao2yZB2YYYXrxAm4K3gGY3rTjDWPnmC2zcueoYQTFIQz2ugmyba+I4BcgTWuwO1B9CpyBHa8Aj8WNlo48fnS0QvJe/FXTPoDp4Ze3gT+U/4A3ABDgviIf0AAAAAASUVORK5CYII=",
   "winscp": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAAwFBMVEUBAQFeX16dnp0NaOgXpBdsamwj0iMwMDDY2Nde4FyPkY9lZmdbklr///9lm+4IWrB/v/9Wdqhr12tHR0eRx4k0NDQDTJKlpKNiltiMcHUOZstvsm9khKtox2VdbZSRsYqJ04UHJVEA/wCCz3wLa3EAAP8xeTAAM2KB5X5moK/QUNAUTHj/AP9/f/92rnIugueLaotpRi//AACq/6qBq+SQseAzZjOCtH4AS75/hIZAjD9df8cA//9EP0RVIgCq//9eXUTYAAAAQHRSTlMA+Pvz/Qn9/f3rkpz8AcaXBFUEcF9abA6qFrQLX6klY5IdAZkOAf9N4woIRwMDb+gSHAED0qEFe/26/0oB/Q8D2crtewAAAelJREFUeNq9ltl6mzAQRmcIwhES0NgJYLw7dpq9Sfe97/9WFcIICSSgNz13/vwfzYgZ8xlAcLx7eqN4gkF+wr9BYJ3Hinx5N5CP4Ed8pvHuE/zpN9ZnBvlaq23hIISv2vnx3GzXcoML/fz4dcY8AZbMyob7hY8k9M4lntQsNQyhyD0Vdhm6UBSJp8cFDDK3UCQJlnk2kzC0lmgEkZcC1l9dlSWunILIp6kUDqQCsFdIaoHt6hE4KizlfJdFmqZvpQC7Wjh3CvlvWCbpw0mAQSF/PR7eX6Q7q9CddZzPRRdHIA+A5VONskhAstMdsq5BVFmtAjgrqKUk7JucbihhTK6V+EQsKyh/SAyx2lLEejPknmxcAk4mqIRKEgJ6oV2AtqDKjBGq3tTGwrDQ3ARxvICGEEVjBM65uIPjheYW5NnbRWvoFoFLQtiTPVzfbuFDV5h0hO8+fy7PpwFtj1wI7Rqc+wL+nG2pT+lLa9WlYBp+Bb+lfkDpfEi4uTkJfuAHXYEooZa4EkTeKTT8Qj1vaYlhG48bAmkJZMYqwoYmbxFsfOkVOi/qxf1K5S13aPMI96tAFwZaiuBx1TQkhGvLhhv5FyMf0EuY9hWYQrYKNESBAfYA2eWJzWZDRvxHMDv+PMJYCKYVCwL/ib9DqiV+eanaMAAAAABJRU5ErkJggg==",
@@ -19942,7 +19956,7 @@ $inputXML = @'
                     <Button Name="JobQueueButton"
                         Style="{StaticResource HoverButtonStyle}"
                         BorderBrush="Transparent"
-                        Background="{DynamicResource MainBackgroundColor}"
+                        Background="Transparent"
                         Foreground="{DynamicResource MainForegroundColor}"
                         MinWidth="{DynamicResource IconButtonSize}" Height="{DynamicResource IconButtonSize}"
                         HorizontalAlignment="Right" VerticalAlignment="Center"
