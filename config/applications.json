@@ -166,7 +166,7 @@
         "choco": "na",
         "content": "BlurAutoClicker",
         "description": "An Auto-clicker with a few advanced features and generally better performance than popular alternatives.",
-        "link": "https://blur009.vercel.app/projects/blur-autoclicker/",
+        "link": "https://autoclicker.blur009.com/",
         "winget": "Blur009.BlurAutoClicker",
         "foss": true
     },
@@ -1174,7 +1174,7 @@
         "content": "OpenCode",
         "description": "OpenCode is an open-source AI coding agent built for the terminal. It is provider-agnostic and supports local and hosted AI models.",
         "link": "https://opencode.ai/",
-        "winget": "SST.opencode",
+        "winget": "Anomaly.OpenCode",
         "foss": true
     },
     "openrgb": {
@@ -1535,7 +1535,7 @@
         "description": "Shell is an expanded context menu tool that adds extra functionality and customization options to the Windows context menu.",
         "link": "https://nilesoft.org/",
         "winget": "Nilesoft.Shell",
-        "foss": false
+        "foss": true
     },
     "systeminformer": {
         "category": "Pro Tools",
@@ -1660,7 +1660,8 @@
         "content": "SyncTrayzor",
         "description": "SyncTrayzor is a Windows tray utility that bundles and wraps Syncthing, making it behave like a native application to easily manage and monitor file synchronization.",
         "link": "https://github.com/GermanCoding/SyncTrayzor",
-        "winget": "GermanCoding.SyncTrayzor"
+        "winget": "GermanCoding.SyncTrayzor",
+        "foss": true
     },
     "syncthing": {
         "category": "Selfhosted Tools",
@@ -1958,6 +1959,15 @@
         "link": "https://www.whatsapp.com/download",
         "winget": "msstore:9NKSQGP7F2NH",
         "foss": false
+    },
+    "windirstat": {
+        "category": "Utilities",
+        "choco": "windirstat",
+        "content": "WinDirStat",
+        "description": "WinDirStat is a disk usage statistics viewer and cleanup tool for Windows.",
+        "link": "https://windirstat.net/",
+        "winget": "WinDirStat.WinDirStat",
+        "foss": true
     },
     "wingetui": {
         "category": "Utilities",
