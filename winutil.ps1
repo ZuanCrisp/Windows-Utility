@@ -3,7 +3,7 @@
     Author         : Zu Techy @ZuanCrisp
     Runspace Author: @DeveloperDurp
     GitHub         : https://github.com/ZuanCrisp
-    Version        : 26.12.19
+    Version        : 26.12.22
 #>
 
 param (
@@ -224,7 +224,7 @@ if (!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 
 # Variable to sync between runspaces
 $sync = [Hashtable]::Synchronized(@{})
-$sync.version = "26.12.19"
+$sync.version = "26.12.22"
 $sync.IsLocalCompile = "false" -eq "true"
 $sync.configs = @{}
 $sync.Buttons = [System.Collections.Generic.List[PSObject]]::new()
@@ -17692,7 +17692,7 @@ $sync.configs.tweaks = @'
       }
     ],
     "InvokeScript": [
-      "\r\n      $Appx = (Get-AppxPackage MicrosoftWindows.Client.CoreAI).PackageFullName\r\n      $Sid = (Get-LocalUser $Env:UserName).Sid.Value\r\n\r\n      New-Item \"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Appx\\AppxAllUserStore\\EndOfLife\\$Sid\\$Appx\" -Force\r\n\r\n      Get-AppxPackage -AllUsers \"*Copilot*\" | Remove-AppxPackage -AllUsers\r\n      winget uninstall -e --name \"Copilot\" --silent --force --accept-source-agreements 2>$null\r\n      Get-AppxPackage -AllUsers Microsoft.MicrosoftOfficeHub | Remove-AppxPackage -AllUsers\r\n\r\n      if ($Appx) {\r\n          Remove-AppxPackage $Appx\r\n      }\r\n\r\n      # WSAIFabricSvc only exists on some Windows 11 builds; without the guard a\r\n      # missing service aborts the rest of this script block and Recall stays enabled\r\n      if (Get-Service -Name WSAIFabricSvc -ErrorAction SilentlyContinue) {\r\n          Set-Service -Name WSAIFabricSvc -StartupType Disabled\r\n      }\r\n      # Store/MSIX PowerShell 7 can hang or fail COM activation in DISM.\r\n      $RecallCommand = {\r\n          Disable-WindowsOptionalFeature -FeatureName Recall -Online -NoRestart -ErrorAction Stop | Out-Null\r\n      }\r\n      $RecallOutput = powershell.exe -NoProfile -NonInteractive -Command $RecallCommand 2>&1\r\n      if ($LASTEXITCODE -ne 0) {\r\n          throw \"Failed to disable Recall (exit code $LASTEXITCODE): $(($RecallOutput | Out-String).Trim())\"\r\n      }\r\n      $RecallOutput | ForEach-Object { Write-Host $_ }\r\n\r\n      Write-Host \"Windows AI Disabled\"\r\n      "
+      "\r\n      $Appx = (Get-AppxPackage MicrosoftWindows.Client.CoreAI).PackageFullName\r\n      # The SID of the account this runs as; Get-LocalUser only finds local accounts,\r\n      # so it fails for domain and Microsoft Entra ID accounts\r\n      $Sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value\r\n\r\n      New-Item \"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Appx\\AppxAllUserStore\\EndOfLife\\$Sid\\$Appx\" -Force\r\n\r\n      Get-AppxPackage -AllUsers \"*Copilot*\" | Remove-AppxPackage -AllUsers\r\n      winget uninstall -e --name \"Copilot\" --silent --force --accept-source-agreements 2>$null\r\n      Get-AppxPackage -AllUsers Microsoft.MicrosoftOfficeHub | Remove-AppxPackage -AllUsers\r\n\r\n      if ($Appx) {\r\n          Remove-AppxPackage $Appx\r\n      }\r\n\r\n      # WSAIFabricSvc only exists on some Windows 11 builds; without the guard a\r\n      # missing service aborts the rest of this script block and Recall stays enabled\r\n      if (Get-Service -Name WSAIFabricSvc -ErrorAction SilentlyContinue) {\r\n          Set-Service -Name WSAIFabricSvc -StartupType Disabled\r\n      }\r\n      # Store/MSIX PowerShell 7 can hang or fail COM activation in DISM.\r\n      $RecallCommand = {\r\n          Disable-WindowsOptionalFeature -FeatureName Recall -Online -NoRestart -ErrorAction Stop | Out-Null\r\n      }\r\n      $RecallOutput = powershell.exe -NoProfile -NonInteractive -Command $RecallCommand 2>&1\r\n      if ($LASTEXITCODE -ne 0) {\r\n          throw \"Failed to disable Recall (exit code $LASTEXITCODE): $(($RecallOutput | Out-String).Trim())\"\r\n      }\r\n      $RecallOutput | ForEach-Object { Write-Host $_ }\r\n\r\n      Write-Host \"Windows AI Disabled\"\r\n      "
     ],
     "link": "https://winutil.christitus.com/code-reference/tweaks/z--advanced-tweaks---caution/windowsai"
   },
